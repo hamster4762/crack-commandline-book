@@ -35,7 +35,8 @@
  *    │  ├─ fontSize: number                 // 80~200, 10 단위
  *    │  ├─ fontId: string | null            // fonts[].id, null = 기본 폰트
  *    │  ├─ autoPronunciation: boolean
- *    │  ├─ pronunciationLanguage: 'ja' | 'zh' | 'yue'
+ *    │  ├─ pronunciationLanguage: 'auto' | 'ja' | 'zh' | 'yue' | 'en' | 'ro' | 'bg' | 'de'
+ *    │  ├─ englishPronunciation: 'exclude' | 'mixed' | 'all'  // 자동 감지에서 영어 구간 처리
  *    │  ├─ patterns: [{ id, template }]     // 사용자 대사 형식, 최대 100개
  *    │  ├─ patternLinks
  *    │  │  └─ {작품 ID}: { name, patternId } // patternId = presets[].id | patterns[].id
@@ -140,7 +141,8 @@
       fontSize: 100,
       fontId: null,
       autoPronunciation: false,
-      pronunciationLanguage: 'ja',
+      pronunciationLanguage: 'auto',
+      englishPronunciation: 'exclude',
       patterns: [],
       patternLinks: {},
       fonts: []
@@ -162,7 +164,8 @@
     }
     if (themes.some(([id]) => id === value.theme)) next.theme = value.theme;
     if (Number.isInteger(value.fontSize) && value.fontSize >= 80 && value.fontSize <= 200 && value.fontSize % 10 === 0) next.fontSize = value.fontSize;
-    if (['ja', 'zh', 'yue'].includes(value.pronunciationLanguage)) next.pronunciationLanguage = value.pronunciationLanguage;
+    if (['auto', 'ja', 'zh', 'yue', 'en', 'ro', 'bg', 'de'].includes(value.pronunciationLanguage)) next.pronunciationLanguage = value.pronunciationLanguage;
+    if (['exclude', 'mixed', 'all'].includes(value.englishPronunciation)) next.englishPronunciation = value.englishPronunciation;
     const ids = new Set(presets.map(preset => preset.id)), templates = new Set();
     for (const item of Array.isArray(value.patterns) ? value.patterns : []) {
       const template = typeof item?.template === 'string' ? cleanTemplate(item.template) : '';
@@ -1157,10 +1160,12 @@
           </div>
           <label class="setting-line"><span>발음 자동 생성<small>원문에 발음이 없을 때 대사에서 한글 발음 생성</small></span><input class="switch" id="auto-pronunciation" type="checkbox"></label>
           <label class="field-label" for="pronunciation-language">대사 언어</label>
-          <select class="text-input" id="pronunciation-language" disabled><option value="ja">일본어 → 한글 발음</option><option value="zh">중국어(보통화) → 한글 발음</option><option value="yue">중국어(광둥어) → 한글 발음</option></select>
+          <select class="text-input" id="pronunciation-language" disabled><option value="auto">자동 감지 → 한글 발음</option><option value="ja">일본어 → 한글 발음</option><option value="zh">중국어(보통화) → 한글 발음</option><option value="yue">중국어(광둥어) → 한글 발음</option><option value="en">영어 → 한글 발음</option><option value="ro">루마니아어 → 한글 발음</option><option value="bg">불가리아어 → 한글 발음</option><option value="de">독일어 → 한글 발음</option></select>
+          <span class="field-label" id="english-pronunciation-label">자동 감지의 영어 발음</span>
+          <div class="scene-mode english-mode" role="group" aria-labelledby="english-pronunciation-label"><button type="button" data-english-mode="exclude" aria-pressed="true" title="영어는 원문 그대로 둡니다">제외</button><button type="button" data-english-mode="mixed" aria-pressed="false" title="다른 언어와 섞인 대사에서만 영어 발음을 표시합니다">혼용만</button><button type="button" data-english-mode="all" aria-pressed="false" title="영어로만 된 대사에도 발음을 표시합니다">전체</button></div>
           <small class="template-help">인명·고유명사의 읽기는 실제 발음과 다를 수 있습니다.</small>
           <small class="template-help" id="pronunciation-status" role="status">자동 발음 꺼짐 · 사전 미로드</small>
-          <small class="template-help">사전 출처: <a href="https://github.com/hexenq/kuroshiro-analyzer-kuromoji" target="_blank" rel="noopener noreferrer">Kuromoji Analyzer (MIT)</a> · <a href="https://github.com/takuyaa/kuromoji.js" target="_blank" rel="noopener noreferrer">Kuromoji (Apache-2.0)</a> · <a href="https://github.com/Doublevil/JmdictFurigana" target="_blank" rel="noopener noreferrer">JMdictFurigana / Doublevil</a> · <a href="https://www.edrdg.org/jmdict/j_jmdict.html" target="_blank" rel="noopener noreferrer">JMdict / EDRDG (CC BY-SA)</a> · <a href="https://github.com/zh-lx/pinyin-pro" target="_blank" rel="noopener noreferrer">pinyin-pro (MIT)</a> · <a href="https://github.com/CanCLID/to-jyutping" target="_blank" rel="noopener noreferrer">to-jyutping (BSD-2-Clause)</a></small>
+          <small class="template-help">사전 출처: <a href="https://github.com/hexenq/kuroshiro-analyzer-kuromoji" target="_blank" rel="noopener noreferrer">Kuromoji Analyzer (MIT)</a> · <a href="https://github.com/takuyaa/kuromoji.js" target="_blank" rel="noopener noreferrer">Kuromoji (Apache-2.0)</a> · <a href="https://github.com/Doublevil/JmdictFurigana" target="_blank" rel="noopener noreferrer">JMdictFurigana / Doublevil</a> · <a href="https://www.edrdg.org/jmdict/j_jmdict.html" target="_blank" rel="noopener noreferrer">JMdict / EDRDG (CC BY-SA)</a> · <a href="https://github.com/zh-lx/pinyin-pro" target="_blank" rel="noopener noreferrer">pinyin-pro (MIT)</a> · <a href="https://github.com/CanCLID/to-jyutping" target="_blank" rel="noopener noreferrer">to-jyutping (BSD-2-Clause)</a> · <a href="https://github.com/nitotm/efficient-language-detector-js" target="_blank" rel="noopener noreferrer">eld (Apache-2.0)</a> · <a href="https://github.com/hangulize/hangulize" target="_blank" rel="noopener noreferrer">한글라이즈 (MIT)</a> · <a href="https://github.com/siffash/transliterate-any-to-any" target="_blank" rel="noopener noreferrer">transliterate-any-to-any (Apache-2.0)</a></small>
         </section>
       </div>
     </div>
@@ -3921,6 +3926,17 @@
       white-space: pre-line;
     }
 
+    .cc-ui .english-mode button {
+      flex: 1;
+      padding: 5px 8px;
+      font-size: 11px;
+    }
+
+    .cc-ui .english-mode button:disabled {
+      opacity: .4;
+      cursor: default;
+    }
+
     .sample-heading {
       flex-wrap: wrap;
       gap: 8px;
@@ -4274,6 +4290,12 @@
       renderPronunciationStatus();
       updatePreview();
     });
+    ui.querySelectorAll('button[data-english-mode]').forEach(button => button.addEventListener('click', () => {
+      if (!draft) return;
+      draft.englishPronunciation = button.dataset.englishMode;
+      renderPronunciationStatus();
+      updatePreview();
+    }));
     $('speaker-form').addEventListener('submit', event => {
       event.preventDefault();
       const name = normalizeName($('speaker-name').value);
@@ -4683,6 +4705,107 @@
       return output.replace(/\s+/g, ' ').trim();
     }
 
+    // 영어·독일어·루마니아어 판별은 eld(n-gram 모델)로 한다. 모델만 내려받고 대사는 워커 밖으로 나가지 않는다.
+    let latinReady;
+    function latinDetector() {
+      latinReady ||= (async () => {
+        status('eld', '언어 감지 모델 불러오는 중…');
+        const { eld } = await import('https://cdn.jsdelivr.net/npm/eld@2.1.1/src/entries/static.large.js/+esm');
+        eld.setLanguageSubset(['en', 'de', 'ro']);
+        status('eld', '언어 감지 모델 준비됨');
+        return eld;
+      })();
+      return latinReady;
+    }
+
+    // 독일어·루마니아어·불가리아어는 외래어 표기법 규칙을 구현한 한글라이즈(Go WebAssembly)로 옮긴다.
+    let hangulizeReady;
+    function hangulizer() {
+      hangulizeReady ||= (async () => {
+        status('hangulize', '한글라이즈 불러오는 중…');
+        importScripts('https://cdn.jsdelivr.net/gh/hangulize/hangulize@b951421/web/public/wasm_exec.js');
+        const response = await fetch('https://cdn.jsdelivr.net/gh/hamster4762/crack-commandline-book@main/scripts/hangulize/hangulize.wasm');
+        if (!response.ok) throw new Error('한글라이즈 다운로드 실패: HTTP ' + response.status);
+        const go = new self.Go();
+        const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
+        go.run(instance);
+        // 불가리아어 규칙은 키릴 문자를 직접 다룬다. 라틴 문자를 키릴로 바꾸는 전처리는 키릴 구간만 넘기므로 필요 없다.
+        self.hangulize.useTranslit('cyrillic[bg]', async word => word);
+        status('hangulize', '한글라이즈 준비됨');
+        return self.hangulize;
+      })();
+      return hangulizeReady;
+    }
+
+    let englishReady;
+    function englishTransliterator() {
+      englishReady ||= (async () => {
+        status('english', '영어 발음 사전 불러오는 중…');
+        const { transliterate } = await import('https://cdn.jsdelivr.net/npm/transliterate-any-to-any@1.4.64/+esm');
+        status('english', '영어 발음 사전 준비됨');
+        return transliterate;
+      })();
+      return englishReady;
+    }
+
+    const converters = {
+      ja: convert,
+      zh: text => convertChinese(text, false),
+      yue: text => convertChinese(text, true),
+      de: async text => (await hangulizer())('deu', text),
+      ro: async text => (await hangulizer())('ron', text),
+      bg: async text => (await hangulizer())('bul', text),
+      en: englishText
+    };
+
+    // 영어 외 글자(café의 é 등)가 섞이면 구간 전체를 거부하므로, 그때만 단어별로 다시 옮기고 거부된 단어는 원문을 둔다.
+    async function englishText(text) {
+      const transliterate = await englishTransliterator();
+      const toKorean = value => transliterate(value, { from: 'en', to: 'ko' });
+      return toKorean(text).catch(async () => (await Promise.all(text.split(/(\s+)/).map(word => toKorean(word).catch(() => word)))).join(''));
+    }
+
+    // 문자 체계가 같은 글자와 그 사이의 문장부호·공백을 한 구간으로 묶는다.
+    const scriptRun = /(?<cjk>[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー](?:[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]|\P{L})*)|(?<cyr>\p{Script=Cyrillic}(?:\p{Script=Cyrillic}|\P{L})*)|(?<lat>\p{Script=Latin}(?:\p{Script=Latin}|\P{L})*)|[\s\S]/gu;
+    const latinClause = /[^,;:.!?…~"“”„«»()[\]–—]+[,;:.!?…~"“”„«»()[\]–—\s]*|[,;:.!?…~"“”„«»()[\]–—\s]+/g;
+    const cantoneseOnly = /[嘅咗唔冇佢哋喺嘢啲乜嚟噉咁嗰睇搵揾]/u;
+
+    // 구간마다 언어를 정한다. 라틴 문자는 절마다 감지하되, 감지기가 확신하지 못한 짧은 절은 구간 전체의 판정을 따른다.
+    async function tagLanguages(text, language) {
+      const pieces = [];
+      const add = (target, value) => {
+        if (pieces.at(-1)?.language === target) pieces.at(-1).text += value;
+        else pieces.push({ language: target, text: value });
+      };
+      for (const { 0: value, groups } of text.matchAll(scriptRun)) {
+        if (groups.cjk && language === 'auto') add(/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? 'ja' : cantoneseOnly.test(text) ? 'yue' : 'zh', value);
+        else if (groups.cyr && ['auto', 'bg'].includes(language)) add('bg', value);
+        else if (groups.lat && ['en', 'de', 'ro'].includes(language)) add(language, value);
+        else if (groups.lat && language === 'auto') {
+          const detector = await latinDetector();
+          const whole = detector.detect(value).language || 'en';
+          for (const clause of value.match(latinClause)) {
+            const result = detector.detect(clause);
+            add(/\p{L}/u.test(clause) ? (result.isReliable() ? result.language : whole) : pieces.at(-1)?.language ?? '', clause);
+          }
+        } else add('', value);
+      }
+      return pieces;
+    }
+
+    // english(자동 감지 전용): exclude 영어는 원문 유지 · mixed 다른 언어와 섞인 대사에서만 변환 · all 항상 변환.
+    // 변환할 구간이 없으면 null을 돌려 발음 줄을 만들지 않는다.
+    async function convertMixed(text, language, english) {
+      const pieces = await tagLanguages(text, language);
+      if (language === 'auto' && english !== 'all') {
+        if (!pieces.some(piece => piece.language && piece.language !== 'en')) return null;
+        if (english === 'exclude') for (const piece of pieces) if (piece.language === 'en') piece.language = '';
+      }
+      let output = '';
+      for (const piece of pieces) output += piece.language ? await converters[piece.language](piece.text) : piece.text;
+      return output.replace(/\s+/g, ' ').trim();
+    }
+
     self.onmessage = async ({ data }) => {
       if (data.type === 'download-result') {
         const job = remoteJobs.get(data.requestId);
@@ -4693,7 +4816,8 @@
         return;
       }
       try {
-        const text = data.language === 'ja' ? await convert(data.text) : convertChinese(data.text, data.language === 'yue');
+        const text = ['ja', 'zh', 'yue'].includes(data.language) ? await converters[data.language](data.text)
+          : await convertMixed(data.text, data.language, data.english);
         self.postMessage({ id: data.id, text });
       } catch (error) {
         self.postMessage({ id: data.id, error: error.message });
@@ -4703,14 +4827,28 @@
 
   let pronunciationWorker = null, pronunciationSequence = 0, pronunciationError = '';
   const pronunciationJobs = new Map(), pronunciationCache = new Map(), pronunciationDownloads = new Set();
-  const pronunciationStatus = { kuromoji: '기본 사전 미로드', jmdict: '보조 사전 미로드 · 미등록 한자어가 있을 때 로드', pinyin: '보통화 사전 미로드', jyutping: '광둥어 사전 미로드' };
+  const pronunciationIdle = {
+    kuromoji: '기본 사전 미로드', jmdict: '보조 사전 미로드 · 미등록 한자어가 있을 때 로드', pinyin: '보통화 사전 미로드', jyutping: '광둥어 사전 미로드',
+    eld: '언어 감지 모델 미로드', hangulize: '한글라이즈(독일어·루마니아어·불가리아어) 미로드', english: '영어 발음 사전 미로드'
+  };
+  const pronunciationStatus = { ...pronunciationIdle };
 
   function renderPronunciationStatus() {
     if (!ui) return;
     const config = draft || settings;
     $('pronunciation-language').disabled = !config.autoPronunciation;
+    ui.querySelectorAll('button[data-english-mode]').forEach(button => {
+      button.disabled = !config.autoPronunciation || config.pronunciationLanguage !== 'auto';
+      button.setAttribute('aria-pressed', String(button.dataset.englishMode === config.englishPronunciation));
+    });
     $('pronunciation-status').textContent = config.autoPronunciation
-      ? pronunciationError || ({ zh: pronunciationStatus.pinyin, yue: pronunciationStatus.jyutping })[config.pronunciationLanguage] || pronunciationStatus.kuromoji + '\n' + pronunciationStatus.jmdict
+      ? pronunciationError || ({
+        auto: ['감지된 언어의 사전만 로드', '일본어 ' + pronunciationStatus.kuromoji, '일본어 ' + pronunciationStatus.jmdict, pronunciationStatus.pinyin, pronunciationStatus.jyutping, pronunciationStatus.eld, pronunciationStatus.hangulize, pronunciationStatus.english],
+        ja: [pronunciationStatus.kuromoji, pronunciationStatus.jmdict],
+        zh: [pronunciationStatus.pinyin],
+        yue: [pronunciationStatus.jyutping],
+        en: [pronunciationStatus.english]
+      }[config.pronunciationLanguage] || [pronunciationStatus.hangulize]).join('\n')
       : '자동 발음 꺼짐' + (settings.autoPronunciation && draft ? ' · 저장 전까지 채팅에는 기존 설정 적용' : ' · 사전 미로드');
   }
 
@@ -4726,10 +4864,7 @@
     }
     pronunciationJobs.clear();
     pronunciationCache.clear();
-    pronunciationStatus.kuromoji = '기본 사전 미로드';
-    pronunciationStatus.jmdict = '보조 사전 미로드 · 미등록 한자어가 있을 때 로드';
-    pronunciationStatus.pinyin = '보통화 사전 미로드';
-    pronunciationStatus.jyutping = '광둥어 사전 미로드';
+    Object.assign(pronunciationStatus, pronunciationIdle);
     renderPronunciationStatus();
   }
 
@@ -4770,9 +4905,9 @@
     }
   }
 
-  function getPronunciation(text, language) {
+  function getPronunciation(text, language, english) {
     if (suspended || pronunciationError || !settings.autoPronunciation && !draft?.autoPronunciation) return Promise.resolve('');
-    const key = language + ':' + text;
+    const key = language + ':' + english + ':' + text;
     if (pronunciationCache.has(key)) return pronunciationCache.get(key);
     if (!pronunciationWorker) {
       try {
@@ -4816,7 +4951,7 @@
       const timer = page.setTimeout(() => stopPronunciationWorker('사전 처리 제한 시간을 초과했습니다. 자동 발음을 껐다 켜면 다시 시도합니다.'), 180000);
       pronunciationJobs.set(id, { resolve, timer });
       try {
-        pronunciationWorker.postMessage({ id, text, language });
+        pronunciationWorker.postMessage({ id, text, language, english });
       } catch {
         stopPronunciationWorker('발음 변환 요청을 전달하지 못했습니다. 자동 발음을 껐다 켜면 다시 시도합니다.');
       }
@@ -5221,13 +5356,21 @@
     }
     body.append(make('p', 'dialogue-speech', fields.speech));
     if (fields.pronunciation) body.append(make('p', 'dialogue-pronunciation', fields.pronunciation));
-    else if (config.autoPronunciation && (config.pronunciationLanguage === 'ja' ? /[\u3040-\u30ff\uff66-\uff9d\p{Script=Han}]/u : /\p{Script=Han}/u).test(fields.speech)) {
+    else if (config.autoPronunciation && ({
+      auto: /[\u3040-\u30ff\uff66-\uff9d\p{Script=Han}\p{Script=Latin}\p{Script=Cyrillic}]/u,
+      ja: /[\u3040-\u30ff\uff66-\uff9d\p{Script=Han}]/u,
+      zh: /\p{Script=Han}/u,
+      yue: /\p{Script=Han}/u,
+      bg: /\p{Script=Cyrillic}/u
+    }[config.pronunciationLanguage] || /\p{Script=Latin}/u).test(fields.speech)) {
       const pronunciation = make('p', 'dialogue-pronunciation', '발음 생성 중…');
       body.append(pronunciation);
-      getPronunciation(fields.speech, config.pronunciationLanguage).then(value => {
+      getPronunciation(fields.speech, config.pronunciationLanguage, config.englishPronunciation).then(value => {
         if (!host.isConnected || suspended) return;
+        // 자동 감지에서 영어를 제외해 발음할 구간이 없으면 발음 줄을 두지 않는다.
+        if (value === null) { pronunciation.remove(); return; }
         pronunciation.textContent = value || '발음을 생성하지 못했습니다.';
-        pronunciation.title = value ? '' : pronunciationError || pronunciationStatus[({ zh: 'pinyin', yue: 'jyutping' })[config.pronunciationLanguage] || 'jmdict'];
+        pronunciation.title = value ? '' : pronunciationError || pronunciationStatus[({ ja: 'jmdict', zh: 'pinyin', yue: 'jyutping', en: 'english', de: 'hangulize', ro: 'hangulize', bg: 'hangulize' })[config.pronunciationLanguage]] || '';
       });
     }
     if (fields.translation) body.append(make('p', 'dialogue-translation', fields.translation));
