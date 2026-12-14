@@ -97,6 +97,13 @@
       hint: '⧙ 이름 번역명 ⧙\n"원문 / 한글 발음 / 번역"',
       sample: '⧙ Aerin 에린 ⧙\n" Lux inter tenebras.\n룩스 인테르 테네브라스.\n어둠 속에서도 빛은 남아 있습니다. "',
       regex: '^⧙\\s*(?<name>\\S+)\\s+(?<translatedName>[^⧙]+?)\\s*⧙\\s*"\\s*(?<speech>[^\\n]+)\\n(?<pronunciation>[^\\n]+)\\n(?<translation>[^"\\n]+?)\\s*"$'
+    },
+    {
+      // 코드 블록 안에서 줄마다 인식하므로 사용자 형식과 같은 template로 둔다.
+      id: 'preset-code-name',
+      name: '코드 블록 · 이름: 대사',
+      hint: '\x60\x60\x60\n이름: 대사\n\x60\x60\x60',
+      template: '\x60\x60\x60\n{name}: {speech}\n\x60\x60\x60'
     }
   ];
 
@@ -199,7 +206,7 @@
     return next;
   }
 
-  // 기본 패턴은 regex, 사용자 패턴은 template을 가진다.
+  // 기본 패턴은 regex(코드 블록 형식은 template), 사용자 패턴은 template을 가진다.
   function findPattern(config, id) {
     return presets.find(preset => preset.id === id) || config.patterns.find(pattern => pattern.id === id) || null;
   }
@@ -6484,9 +6491,10 @@
         }
         continue;
       }
-      if (node.tagName === 'PRE') {
+      // 크랙의 코드 블록: div.wrtn-codeblock > [언어·복사 버튼 머리줄, div > pre > code]. 머리줄까지 블록째 가린다.
+      if (node.classList.contains('wrtn-codeblock')) {
         flush();
-        const text = (node.querySelector('code') || node).textContent.replace(/\n$/, '');
+        const text = (node.querySelector('pre code') || node.querySelector('pre'))?.textContent.replace(/\n$/, '') || '';
         if (text.trim()) runs.push([{ node, nodes: [node], text, code: true }]);
         continue;
       }
