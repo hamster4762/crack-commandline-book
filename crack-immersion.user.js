@@ -39,7 +39,7 @@
  *    │  ├─ patterns: [{ id, template }]     // 사용자 대사 형식, 최대 100개. ``` 로 감싼 형식은 코드 블록 안에서 줄마다 인식
  *    │  ├─ themeLinks
  *    │  │  └─ {작품 ID}: { name, slider, dialogues: [{ patternId, theme }] }
- *    │  │     // slider = themes[][0], dialogues 최대 3개, patternId = presets[].id | patterns[].id, theme = themes[][0] ('none' 제외)
+ *    │  │     // slider·theme = themes[][0] (기본 'simple'), dialogues 최대 3개, patternId = presets[].id | patterns[].id
  *    │  └─ fonts: [{ id, name, source }]    // source = 웹폰트 CSS
  *    ├─ portraits
  *    │  ├─ revision: number                 // 이미지 캐시 기준값
@@ -101,7 +101,6 @@
   ];
 
   const themes = [
-    ['none', '미설정', '—'],
     ['simple', '심플', 'Aa'],
     ['initial', '이니셜', 'A'],
     ['log', '기록형', '>'],
@@ -183,12 +182,12 @@
     const isTheme = id => themes.some(([theme]) => theme === id);
     const links = value.themeLinks && typeof value.themeLinks === 'object' ? value.themeLinks : {};
     for (const [story, link] of Object.entries(links)) {
-      const slider = isTheme(link?.slider) ? link.slider : 'none', dialogues = [];
+      const slider = isTheme(link?.slider) ? link.slider : 'simple', dialogues = [];
       for (const item of Array.isArray(link?.dialogues) ? link.dialogues : []) {
-        if (dialogues.length < MAX_STORY_DIALOGUES && ids.has(item?.patternId) && isTheme(item.theme) && item.theme !== 'none' &&
+        if (dialogues.length < MAX_STORY_DIALOGUES && ids.has(item?.patternId) && isTheme(item.theme) &&
           !dialogues.some(other => other.patternId === item.patternId)) dialogues.push({ patternId: item.patternId, theme: item.theme });
       }
-      if (slider === 'none' && !dialogues.length) continue;
+      if (slider === 'simple' && !dialogues.length) continue;
       next.themeLinks[story] = { name: typeof link.name === 'string' && link.name.trim() ? link.name.trim() : story, slider, dialogues };
     }
     for (const font of Array.isArray(value.fonts) ? value.fonts : []) {
@@ -212,7 +211,7 @@
 
   // 현재 작품의 슬라이더 테마.
   function sliderTheme(config) {
-    return config.themeLinks[storyId]?.slider || 'none';
+    return config.themeLinks[storyId]?.slider || 'simple';
   }
 
   // 현재 작품에 연결된 대사 패턴과 테마. 코드 블록 형식은 code에 블록 안 형식을 둔다.
@@ -614,12 +613,13 @@
   }
 
   // v2: 대사 테마(theme) 하나를 모든 작품에 쓰고 작품마다 패턴 하나(patternLinks)를 연결했다.
-  // 연결된 작품만 그 테마를 슬라이더와 패턴에 옮긴다. 미설정 테마로 연결한 패턴은 심플 테마로 옮긴다.
+  // 연결된 작품만 그 테마를 슬라이더와 패턴에 옮긴다. 미설정 테마('none')는 심플 테마로 옮긴다.
   function migrateV2(value) {
     const { theme, patternLinks, ...old } = value.v2?.config || {};
     const themeLinks = {};
     for (const [story, link] of Object.entries(patternLinks && typeof patternLinks === 'object' ? patternLinks : {})) {
-      themeLinks[story] = { name: link?.name, slider: theme, dialogues: [{ patternId: link?.patternId, theme: theme === 'none' ? 'simple' : theme }] };
+      const next = theme === 'none' ? 'simple' : theme;
+      themeLinks[story] = { name: link?.name, slider: next, dialogues: [{ patternId: link?.patternId, theme: next }] };
     }
     const v3 = { config: normalizeSettings({ ...old, themeLinks }) };
     if (value.v2?.portraits) v3.portraits = value.v2.portraits;
@@ -1137,6 +1137,7 @@
         </section>
       </div>
       <div id="theme-panel" class="theme-panel" role="tabpanel" aria-labelledby="theme-tab">
+        <div class="theme-column">
         <section class="section theme-section">
           <div class="section-heading">
             <div class="section-title">
@@ -1144,7 +1145,11 @@
               <h2>대사 테마</h2>
             </div>
           </div>
-          <div class="theme-picker" id="theme-picker" role="group" aria-label="대사 테마"></div>
+          <div class="theme-targets" id="theme-targets" role="group" aria-label="현재 작품의 슬라이더바와 대사 패턴"></div>
+          <div class="theme-popover" id="theme-popover" role="dialog" aria-labelledby="theme-popover-title" hidden="">
+            <div class="theme-popover-title" id="theme-popover-title"></div>
+            <div class="theme-picker" id="theme-picker" role="group" aria-label="대사 테마"></div>
+          </div>
           <div class="theme-font-control">
             <label for="theme-font-size">글자 크기</label>
             <input id="theme-font-size" type="range" min="80" max="200" step="10" value="100">
@@ -1154,23 +1159,6 @@
             <span class="field-caption" id="font-list-label">폰트</span>
             <div class="font-list" id="font-list" role="group" aria-labelledby="font-list-label"></div>
           </div>
-          <div class="theme-targets" id="theme-targets" role="group" aria-label="현재 작품의 슬라이더바와 대사 패턴"></div>
-          <div class="theme-popover" id="theme-popover" role="menu" hidden=""></div>
-        </section>
-        <section class="sample-section">
-          <div class="sample-heading">
-            <h2>실시간 미리보기</h2>
-            <div class="sample-tools">
-              <span id="sample-match">패턴 인식됨</span>
-              <div class="scene-mode" role="group" aria-label="채팅 배경 미리보기">
-                <button data-scene-mode="dark" aria-pressed="true">☾ 다크</button>
-                <button data-scene-mode="light" aria-pressed="false">☀ 라이트</button>
-              </div>
-            </div>
-          </div>
-          <div id="dialogue-preview" class="dialogue-preview"></div>
-          <label class="field-label" for="sample-input">예시 원문 <span>직접 바꿔볼 수 있습니다</span></label>
-          <textarea id="sample-input" class="text-input sample-input" spellcheck="false"></textarea>
         </section>
         <section class="section speaker-section">
           <div class="section-heading">
@@ -1187,6 +1175,23 @@
           <small class="speaker-help">이름당 1장 · 정사각형 · PNG / WebP 투명 지원</small>
           <div id="speaker-list" class="speaker-list"></div>
         </section>
+        </div>
+        <div class="theme-column">
+        <section class="sample-section">
+          <div class="sample-heading">
+            <h2>실시간 미리보기</h2>
+            <div class="sample-tools">
+              <span id="sample-match">패턴 인식됨</span>
+              <div class="scene-mode" role="group" aria-label="채팅 배경 미리보기">
+                <button data-scene-mode="dark" aria-pressed="true">☾ 다크</button>
+                <button data-scene-mode="light" aria-pressed="false">☀ 라이트</button>
+              </div>
+            </div>
+          </div>
+          <div id="dialogue-preview" class="dialogue-preview"></div>
+          <label class="field-label" for="sample-input">예시 원문 <span>직접 바꿔볼 수 있습니다</span></label>
+          <textarea id="sample-input" class="text-input sample-input" spellcheck="false"></textarea>
+        </section>
         <section class="section pronunciation-section">
           <div class="section-heading">
             <div class="section-title">
@@ -1196,15 +1201,16 @@
             <input class="switch" id="auto-pronunciation" type="checkbox" aria-label="발음 자동 생성" title="원문에 발음이 없을 때 대사에서 한글 발음을 생성합니다">
           </div>
           <div class="pronunciation-options">
-            <label class="field-caption" for="pronunciation-language">대사 언어</label>
-            <select class="text-input" id="pronunciation-language" disabled><option value="auto">자동 감지</option><option value="ja">일본어</option><option value="zh">중국어(보통화)</option><option value="yue">중국어(광둥어)</option><option value="en">영어</option><option value="ro">루마니아어</option><option value="bg">불가리아어</option><option value="de">독일어</option></select>
-            <span class="field-caption" id="english-pronunciation-label" title="자동 감지에서 영어 구간 처리">영어</span>
-            <div class="scene-mode english-mode" role="group" aria-labelledby="english-pronunciation-label"><button type="button" data-english-mode="exclude" aria-pressed="true" title="영어는 원문 그대로 둡니다">제외</button><button type="button" data-english-mode="mixed" aria-pressed="false" title="다른 언어와 섞인 대사에서만 영어 발음을 표시합니다">혼용만</button><button type="button" data-english-mode="all" aria-pressed="false" title="영어로만 된 대사에도 발음을 표시합니다">전체</button></div>
+            <label class="pronunciation-option"><span class="field-caption">대사 언어</span>
+            <select class="text-input" id="pronunciation-language" disabled><option value="auto">자동 감지</option><option value="ja">일본어</option><option value="zh">중국어(보통화)</option><option value="yue">중국어(광둥어)</option><option value="en">영어</option><option value="ro">루마니아어</option><option value="bg">불가리아어</option><option value="de">독일어</option></select></label>
+            <div class="pronunciation-option"><span class="field-caption" id="english-pronunciation-label">자동 감지 시 영어</span>
+            <div class="scene-mode english-mode" role="group" aria-labelledby="english-pronunciation-label"><button type="button" data-english-mode="exclude" aria-pressed="true" title="영어는 원문 그대로 둡니다">제외</button><button type="button" data-english-mode="mixed" aria-pressed="false" title="다른 언어와 섞인 대사에서만 영어 발음을 표시합니다">혼용만</button><button type="button" data-english-mode="all" aria-pressed="false" title="영어로만 된 대사에도 발음을 표시합니다">전체</button></div></div>
           </div>
           <div class="dictionary-list" id="pronunciation-status" role="status"></div>
           <small class="template-help">인명·고유명사의 읽기는 실제 발음과 다를 수 있습니다.</small>
           <small class="template-help">사전 출처: <a href="https://github.com/hexenq/kuroshiro-analyzer-kuromoji" target="_blank" rel="noopener noreferrer">Kuromoji Analyzer (MIT)</a> · <a href="https://github.com/takuyaa/kuromoji.js" target="_blank" rel="noopener noreferrer">Kuromoji (Apache-2.0)</a> · <a href="https://github.com/Doublevil/JmdictFurigana" target="_blank" rel="noopener noreferrer">JMdictFurigana / Doublevil</a> · <a href="https://www.edrdg.org/jmdict/j_jmdict.html" target="_blank" rel="noopener noreferrer">JMdict / EDRDG (CC BY-SA)</a> · <a href="https://github.com/zh-lx/pinyin-pro" target="_blank" rel="noopener noreferrer">pinyin-pro (MIT)</a> · <a href="https://github.com/CanCLID/to-jyutping" target="_blank" rel="noopener noreferrer">to-jyutping (BSD-2-Clause)</a> · <a href="https://github.com/nitotm/efficient-language-detector-js" target="_blank" rel="noopener noreferrer">eld (Apache-2.0)</a> · <a href="https://github.com/hangulize/hangulize" target="_blank" rel="noopener noreferrer">한글라이즈 (MIT)</a> · <a href="https://github.com/siffash/transliterate-any-to-any" target="_blank" rel="noopener noreferrer">transliterate-any-to-any (Apache-2.0)</a></small>
         </section>
+        </div>
       </div>
     </div>
     <footer class="window-footer">
@@ -1226,11 +1232,15 @@
       <div id="bookmark-browser-list"></div>
     </section>
     <section class="pattern-editor pattern-manager" id="pattern-manager" role="dialog" aria-labelledby="pattern-manager-title" hidden="">
-      <header class="bookmark-browser-heading">
+      <header class="pattern-manager-heading">
         <strong id="pattern-manager-title">대사 패턴</strong>
-        <button class="bookmark-icon" id="pattern-manager-close" aria-label="대사 패턴 창 닫기">×</button>
+        <button class="icon-button" id="pattern-manager-close" aria-label="대사 패턴 창 닫기">×</button>
       </header>
       <div id="preset-list" class="preset-list" role="group" aria-label="대사 패턴"></div>
+      <footer class="pattern-manager-footer">
+        <span class="pattern-manager-status" id="pattern-manager-status" role="status"></span>
+        <button class="button" id="pattern-manager-apply" type="button">현재 작품에 사용</button>
+      </footer>
     </section>
     <section class="pattern-editor" id="pattern-editor" role="dialog" aria-labelledby="pattern-editor-title" hidden="">
       <header class="bookmark-browser-heading">
@@ -1732,7 +1742,7 @@
     :host(:not([data-theme=kowloon]):not([data-theme=chuhan])) .chronicle-position i { background: var(--slider-edge); }
     :host(:not([data-theme=kowloon]):not([data-theme=chuhan])) .chronicle-position small { color: var(--slider-edge); }
 
-    :host(:is([data-theme=none],[data-theme=simple],[data-theme=initial],[data-theme=log],[data-theme=quote],[data-theme=brackets])) .chronicle {
+    :host(:is([data-theme=simple],[data-theme=initial],[data-theme=log],[data-theme=quote],[data-theme=brackets])) .chronicle {
       --slider-cap: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-12%20-12%2024%2024%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23bcc5c0%22%20stroke-width%3D%221%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Ccircle%20cx%3D%220%22%20cy%3D%220%22%20r%3D%225.5%22%20fill%3D%22%23bcc5c0%22%20stroke%3D%22none%22%20%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
       --slider-grip: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-11%20-11%2022%2022%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23bcc5c0%22%20stroke-width%3D%221%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%22-3.5%22%20y%3D%22-6%22%20width%3D%227%22%20height%3D%2212%22%20rx%3D%223.5%22%20fill%3D%22%23d7ded9%22%20stroke%3D%22%2365726b%22%20stroke-width%3D%22.8%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
       --slider-marker: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%20-7%2014%2014%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23bcc5c0%22%20stroke-width%3D%221%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M0-2.5%205%200%200%202.5Z%22%20fill%3D%22%23bcc5c0%22%20stroke%3D%22none%22%20%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
@@ -1857,7 +1867,7 @@
       --slider-edge: #7e9dbb;
     }
 
-    :host([data-scene-mode=light]:is([data-theme=none],[data-theme=simple],[data-theme=initial],[data-theme=log],[data-theme=quote],[data-theme=brackets])) .chronicle {
+    :host([data-scene-mode=light]:is([data-theme=simple],[data-theme=initial],[data-theme=log],[data-theme=quote],[data-theme=brackets])) .chronicle {
       --slider-cap: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-12%20-12%2024%2024%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%2359675f%22%20stroke-width%3D%221%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Ccircle%20cx%3D%220%22%20cy%3D%220%22%20r%3D%225.5%22%20fill%3D%22%2359675f%22%20stroke%3D%22none%22%20%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
       --slider-grip: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-11%20-11%2022%2022%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%2359675f%22%20stroke-width%3D%221%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%22-3.5%22%20y%3D%22-6%22%20width%3D%227%22%20height%3D%2212%22%20rx%3D%223.5%22%20fill%3D%22%23d7ded9%22%20stroke%3D%22%238a978e%22%20stroke-width%3D%22.8%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
       --slider-marker: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%20-7%2014%2014%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%2359675f%22%20stroke-width%3D%221%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M0-2.5%205%200%200%202.5Z%22%20fill%3D%22%2359675f%22%20stroke%3D%22none%22%20%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
@@ -2686,140 +2696,204 @@
       box-shadow: inset 3px 0 #5a4a3c,inset -3px 0 #5a4a3c;
     }
 
-    /* 테마 적용 대상 선택: 테마를 누르면 슬라이더바·패턴 중 적용할 곳을 고른다. */
+    /* 테마 대상 행: 슬라이더바·패턴마다 같은 열 너비로 이름 · 패턴 · 테마 버튼 · 해제를 놓는다. */
     .theme-section {
       position: relative;
     }
 
-    .theme-uses {
-      margin-left: auto;
-      color: #d8bb7e;
-      font: 9px/1 Consolas,monospace;
-      white-space: nowrap;
-    }
-
-    .theme-popover {
-      position: absolute;
-      z-index: 4;
-      display: grid;
-      min-width: 110px;
-      padding: 4px;
-      background: #1b2229;
-      border: 1px solid #a58b60;
-      border-radius: 3px;
-      box-shadow: 0 6px 18px #0008;
-    }
-
-    .cc-ui .theme-popover-item {
-      padding: 6px 10px;
-      text-align: left;
-      color: #c8d3cc;
-      font-size: 11px;
-    }
-
-    .cc-ui .theme-popover-item:hover {
-      background: #c5a77118;
-    }
-
-    .theme-popover-item[aria-checked=true]::after {
-      content: ' ✓';
-      color: #d8bb7e;
-    }
-
-    /* 현재 작품의 슬라이더바와 패턴(최대 3개)을 가로로 표시한다. */
     .theme-targets {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: stretch;
-      gap: 5px;
-      margin-top: 12px;
-      padding-top: 10px;
-      border-top: 1px solid #59645b55;
+      display: grid;
+      gap: 4px;
     }
 
-    .theme-target-item {
-      position: relative;
-      display: flex;
-      min-width: 0;
-    }
-
-    .cc-ui .theme-target {
-      display: flex;
+    .theme-target {
+      display: grid;
+      grid-template-columns: 62px minmax(0, 1fr) 140px 28px;
       align-items: center;
       gap: 6px;
-      min-width: 0;
-      max-width: 210px;
-      padding: 4px 8px 4px 5px;
+      min-height: 32px;
+      padding: 2px 2px 2px 10px;
       border: 1px solid #54605b;
       border-radius: 2px;
       background: #172129;
-      text-align: left;
-    }
-
-    .cc-ui .theme-target-item .theme-target {
-      padding-right: 24px;
-    }
-
-    .theme-target-text {
-      display: grid;
-      min-width: 0;
-      line-height: 1.35;
     }
 
     .theme-target-label {
       color: #c1a777;
-      font: 600 9px 'Malgun Gothic',sans-serif;
+      font: 600 10px 'Malgun Gothic',sans-serif;
+      white-space: nowrap;
     }
 
-    .theme-target-name {
-      color: #dce3df;
-      font-size: 10px;
-    }
-
-    .theme-target code {
+    .cc-ui .theme-target-detail {
+      min-width: 0;
       overflow: hidden;
-      color: #748b93;
-      font-size: 9px;
+      padding: 4px 0;
+      color: #8fa3a8;
+      font: 10px Consolas,monospace;
+      text-align: left;
       white-space: nowrap;
       text-overflow: ellipsis;
     }
 
-    .cc-ui .theme-target-remove {
-      position: absolute;
-      top: 2px;
-      right: 2px;
+    .cc-ui button.theme-target-detail:hover {
+      color: #e1c89d;
+      text-decoration: underline dotted;
+    }
+
+    .cc-ui .theme-target-theme {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      padding: 2px 6px 2px 3px;
+      border: 1px solid #54605b;
+      border-radius: 2px;
+      background: #111a22;
+      color: #dce3df;
+      font-size: 10px;
+    }
+
+    .theme-target-theme[aria-expanded=true] {
+      border-color: #d0b27a;
+      background: #b79c5d1c;
+    }
+
+    .theme-target-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-align: left;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .theme-target-caret {
+      color: #c5a771;
+      font-size: 9px;
     }
 
     .cc-ui .theme-target-add {
-      padding: 4px 10px;
+      min-height: 30px;
       border: 1px dashed #56635f;
       border-radius: 2px;
       color: #c5a771;
       font-size: 10px;
     }
 
-    .theme-target-count {
-      align-self: center;
-      color: #748b93;
-      font: 10px Consolas,monospace;
+    .theme-popover {
+      position: absolute;
+      left: 0;
+      right: 0;
+      z-index: 4;
+      padding: 8px;
+      background: #1b2229;
+      border: 1px solid #a58b60;
+      border-radius: 3px;
+      box-shadow: 0 8px 22px #000a;
     }
 
-    /* 대사 패턴 관리 창. */
-    .pattern-manager .preset-list {
-      grid-template-columns: minmax(0, 1fr);
-      margin-top: 10px;
+    .theme-popover-title {
+      margin: 0 0 6px 2px;
+      color: #c1a777;
+      font: 600 10px 'Malgun Gothic',sans-serif;
     }
 
-    .pattern-manager .preset-item {
-      grid-template-columns: minmax(0, 1fr) auto;
+    .theme-targets + .theme-popover + .theme-font-control {
+      margin-top: 12px;
+    }
+
+    /* 대사 패턴 관리 창: 제목줄과 하단 버튼은 고정, 목록만 스크롤한다. */
+    .pattern-manager {
+      display: flex;
+      flex-direction: column;
+      width: min(640px, calc(100vw - 40px));
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .pattern-manager-heading,
+    .pattern-manager-footer {
+      display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 10px;
+      flex-shrink: 0;
+      padding: 8px 10px 8px 16px;
+      background: #141b21;
     }
 
-    .cc-ui .pattern-manager .preset-use {
-      padding: 6px 9px;
+    .pattern-manager-heading {
+      justify-content: space-between;
+      border-bottom: 1px solid #81704a88;
+    }
+
+    .pattern-manager-heading strong {
+      color: #e1c89d;
+      font-size: 13px;
+    }
+
+    .cc-ui .pattern-manager-heading .icon-button {
+      width: 30px;
+      height: 30px;
+      border: 1px solid #74674d;
+      background: var(--plate);
+      font-size: 22px;
+    }
+
+    .pattern-manager-footer {
+      border-top: 1px solid #81704a88;
+    }
+
+    .pattern-manager-status {
+      flex: 1;
+      min-width: 0;
+      color: #9ca89e;
       font-size: 10px;
-      white-space: nowrap;
+    }
+
+    .pattern-manager .preset-list {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 10px 14px;
+      align-content: start;
+    }
+
+    /* 도구는 카드 윗줄 오른쪽에 두고 형식 미리보기는 카드 너비를 다 쓴다. 선택은 테두리로 표시한다. */
+    .cc-ui .pattern-manager .preset-item .preset-choice {
+      padding-right: 10px;
+    }
+
+    .pattern-manager .preset-item .preset-choice strong {
+      min-height: 24px;
+      padding-right: 52px;
+    }
+
+    .pattern-manager .preset-item.is-editable .preset-choice strong {
+      padding-right: 112px;
+    }
+
+    .pattern-manager .preset-tools {
+      top: 3px;
+      transform: none;
+    }
+
+    .pattern-manager .preset-choice[aria-pressed=true] {
+      border-color: #d0b27a;
+      box-shadow: inset 0 0 0 1px #d0b27a;
+    }
+
+    .pattern-manager .preset-choice[aria-pressed=true]::after {
+      content: none;
+    }
+
+    .preset-in-use {
+      margin-left: 6px;
+      padding: 0 5px;
+      border: 1px solid #b79b6788;
+      border-radius: 8px;
+      color: #d8bb7e;
+      font-size: 9px;
+      font-weight: 400;
     }
 
     .theme-art:is(.imessage,.kakao,.discord,.gamechat) {
@@ -4098,25 +4172,15 @@
     .theme-panel {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      grid-template-areas: "themes speakers" "preview pronunciation";
-      gap: 10px 20px;
-      align-content: start;
+      gap: 20px;
+      align-items: start;
     }
 
-    .theme-section {
-      grid-area: themes;
-    }
-
-    .sample-section {
-      grid-area: preview;
-    }
-
-    .speaker-section {
-      grid-area: speakers;
-    }
-
-    .pronunciation-section {
-      grid-area: pronunciation;
+    .theme-column {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
     }
 
     #pronunciation-language {
@@ -4129,14 +4193,27 @@
     /* 자동 발음: 대사 언어와 영어 처리를 한 줄에, 사전은 이름과 상태를 다른 색으로 가로 나열한다. */
     .pronunciation-options {
       display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto auto;
-      align-items: center;
-      gap: 6px 8px;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: end;
+      gap: 8px;
+    }
+
+    #pronunciation-language,
+    .pronunciation-options .english-mode {
+      box-sizing: border-box;
+      height: 28px;
+    }
+
+    .pronunciation-option {
+      display: grid;
+      gap: 3px;
+      min-width: 0;
     }
 
     .pronunciation-options .field-caption {
       color: #c1a777;
       font: 600 10px/1.5 'Malgun Gothic',sans-serif;
+      white-space: nowrap;
     }
 
     .dictionary-list {
@@ -4167,9 +4244,9 @@
     .dictionary[data-state=error] { color: #e6a08f; border-color: #e6a08f66; }
 
     .cc-ui .english-mode button {
-      flex: 1;
-      padding: 3px 7px;
+      padding: 0 9px;
       font-size: 10px;
+      white-space: nowrap;
     }
 
     .cc-ui .english-mode button:disabled {
@@ -4245,7 +4322,34 @@
       .theme-panel {
         display: flex;
         flex-direction: column;
+        align-items: stretch;
         gap: 10px;
+      }
+
+      .theme-column {
+        display: contents;
+      }
+
+      .theme-section { order: 1; }
+      .sample-section { order: 2; }
+      .speaker-section { order: 3; }
+      .pronunciation-section { order: 4; }
+
+      .theme-target {
+        grid-template-columns: 50px minmax(0, 1fr) 118px 28px;
+      }
+
+      #pronunciation-language,
+      .pronunciation-options .english-mode {
+        height: 36px;
+      }
+
+      .cc-ui .pronunciation-options .english-mode button {
+        min-height: 0;
+      }
+
+      .cc-ui .theme-target-theme {
+        font-size: 11px;
       }
 
       .setting-line {
@@ -4281,10 +4385,6 @@
         padding: 3px 5px;
         font-size: 11px;
         white-space: normal;
-      }
-
-      .pronunciation-options {
-        grid-template-columns: auto minmax(0, 1fr);
       }
 
       .cc-ui .preset-choice {
@@ -4381,7 +4481,7 @@
     .dialogue[data-theme=imessage]{
     --bubble:#2c2c2e;--ink:#f5f5f7;--subtle:#98989f;--rule:#ffffff1f;
     align-items:flex-end;gap:8px;margin:12px 0;
-    font:calc(14.5px * var(--dialogue-font-scale,1))/1.38 -apple-system,BlinkMacSystemFont,"SF Pro Text","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+    font:calc(13px * var(--dialogue-font-scale,1))/1.38 -apple-system,BlinkMacSystemFont,"SF Pro Text","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
     }
     [data-scene-mode=light] .dialogue[data-theme=imessage]{--bubble:#e9e9eb;--ink:#0b0b0c;--subtle:#86868b;--rule:#0000001a}
     .dialogue[data-theme=imessage]:is([data-run=middle],[data-run=last]){margin-top:6px}
@@ -4407,7 +4507,7 @@
     --panel:#b2c7d9;--bubble:#ffffff;--ink:#191919;--name:#4a5560;--subtle:#6b7782;--rule:#0000001a;
     display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:9px;
     margin:12px 0;padding:11px 12px;border-radius:10px;background:var(--panel);
-    font:calc(13.5px * var(--dialogue-font-scale,1))/1.45 "Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:var(--ink);
+    font:calc(13px * var(--dialogue-font-scale,1))/1.45 "Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:var(--ink);
     }
     [data-scene-mode=dark] .dialogue[data-theme=kakao]{box-shadow:0 0 0 1px #ffffff10}
     .dialogue[data-theme=kakao] .speaker-portrait{grid-column:1;width:40px;height:40px;border-radius:15px;align-self:start}
@@ -4429,7 +4529,7 @@
     --panel:#313338;--ink:#dbdee1;--name:#f2f3f5;--subtle:#949ba4;--quote:#4e5058;
     display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:14px;
     margin:12px 0;padding:9px 14px;border-radius:8px;background:var(--panel);
-    font:calc(14px * var(--dialogue-font-scale,1))/1.375 "gg sans","Noto Sans KR","Malgun Gothic",sans-serif;color:var(--ink);
+    font:calc(13px * var(--dialogue-font-scale,1))/1.375 "gg sans","Noto Sans KR","Malgun Gothic",sans-serif;color:var(--ink);
     }
     [data-scene-mode=light] .dialogue[data-theme=discord]{--panel:#f2f3f5;--ink:#313338;--name:#060607;--subtle:#5c5e66;--quote:#c4c9ce}
     .dialogue[data-theme=discord] .speaker-portrait{grid-column:1;width:40px;height:40px;border-radius:50%;align-self:start;margin-top:2px}
@@ -4470,7 +4570,7 @@
     --gold:#c9a768;--line:#b8975a66;--ink:#ddd7c9;--speaker:#e8cc8e;--subtle:#8e9aab;--translate:#9fd0bf;--system:#8fbbe6;
     --panel:linear-gradient(90deg,#070a12f0,#0b0f19da 70%,#0b0f19c8);
     display:block;position:relative;margin:12px 0;padding:1px 22px 1px 12px;gap:0;border-radius:0;
-    font:calc(12.5px * var(--dialogue-font-scale,1))/1.6 "Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:var(--ink);
+    font:calc(13px * var(--dialogue-font-scale,1))/1.6 "Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:var(--ink);
     background:var(--panel);border:0;border-left:1px solid var(--line);border-right:1px solid var(--line);
     box-shadow:inset -12px 0 0 #00000038,inset -13px 0 0 #b8975a22;
     }
@@ -4703,11 +4803,12 @@
     themes.forEach(([id, label, symbol]) => {
       const button = make('button', 'theme-choice');
       button.dataset.theme = id;
-      button.append(make('span', 'theme-art ' + id, symbol), make('span', 'theme-label', label), make('span', 'theme-uses'));
-      button.addEventListener('click', () => openThemePopover(button));
+      button.append(make('span', 'theme-art ' + id, symbol), make('span', 'theme-label', label));
+      button.addEventListener('click', () => applyTheme(id));
       $('theme-picker').append(button);
     });
     $('pattern-manager-close').addEventListener('click', closePatternManager);
+    $('pattern-manager-apply').addEventListener('click', applyManagerSelection);
     $('theme-font-size').addEventListener('input', () => {
       if (!draft) return;
       draft.fontSize = Number($('theme-font-size').value);
@@ -5571,9 +5672,11 @@
     updatePreview();
   }
 
-  // 대사 패턴 관리 창: 기본 패턴, 저장한 대사 형식, 추가 버튼. 패턴마다 연결 작품 수와 현재 작품에 사용 버튼을 둔다.
+  // 대사 패턴 관리 창: 패턴을 하나 고른 뒤 아래 버튼으로 현재 작품에 추가하거나, 열었던 패턴 자리를 교체한다.
   let pendingDelete = null;
   let editingPatternId = null;
+  let managerSlot = null; // null이면 추가, 숫자면 교체할 패턴 순번(0부터)
+  let managerSelection = null;
   function renderPatternButtons() {
     const list = $('preset-list');
     const used = (draft.themeLinks[storyId]?.dialogues || []).map(item => item.patternId);
@@ -5583,17 +5686,21 @@
     }
     const item = (id, title, hint, editable) => {
       const element = make('div', 'preset-item' + (editable ? ' is-editable' : ''));
-      const card = make('div', 'preset-choice');
-      card.append(make('strong', '', title), make('code', '', hint));
-      card.title = hint;
-      const use = make('button', 'button subtle preset-use', used.includes(id) ? '사용 중' : '현재 작품에 사용');
-      use.type = 'button';
-      use.disabled = used.includes(id) || used.length >= MAX_STORY_DIALOGUES;
-      use.addEventListener('click', () => usePattern(id));
+      const button = make('button', 'preset-choice');
+      button.type = 'button';
+      button.title = hint;
+      button.setAttribute('aria-pressed', String(managerSelection === id));
+      const heading = make('strong', '', title);
+      if (used.includes(id)) heading.append(make('span', 'preset-in-use', '패턴 ' + (used.indexOf(id) + 1)));
+      button.append(heading, make('code', '', hint));
+      button.addEventListener('click', () => {
+        managerSelection = id;
+        list.querySelectorAll('.preset-choice[aria-pressed]').forEach(choice => choice.setAttribute('aria-pressed', String(choice === button)));
+        renderManagerFooter();
+      });
       const tools = make('div', 'preset-tools');
       tools.append(linkCount(linkedNames.get(id) || []));
-      card.append(tools);
-      element.append(card, use);
+      element.append(button, tools);
       return { element, tools };
     };
     list.replaceChildren(...presets.map(preset => item(preset.id, preset.name, preset.hint, false).element));
@@ -5618,15 +5725,29 @@
       add.addEventListener('click', () => openPatternEditor(null));
       list.append(add);
     }
+    renderManagerFooter();
   }
 
-  function openPatternManager() {
+  // 선택한 패턴이 이미 현재 작품에 쓰이면 버튼을 막고 이유를 알린다.
+  function renderManagerFooter() {
+    const usedAt = (draft.themeLinks[storyId]?.dialogues || []).findIndex(item => item.patternId === managerSelection);
+    $('pattern-manager-apply').textContent = managerSlot === null ? '현재 작품에 사용' : '패턴 ' + (managerSlot + 1) + ' 교체';
+    $('pattern-manager-apply').disabled = !managerSelection || usedAt >= 0;
+    $('pattern-manager-status').textContent = !managerSelection ? '패턴을 선택하세요'
+      : usedAt === managerSlot ? '지금 패턴 ' + (usedAt + 1) + '에 쓰는 패턴입니다'
+        : usedAt >= 0 ? '이미 패턴 ' + (usedAt + 1) + '에 쓰는 패턴입니다' : '';
+  }
+
+  // slot을 주면 그 패턴 자리를 교체하는 창으로 연다.
+  function openPatternManager(slot = null) {
     if (!storyId) { toast('작품 정보를 찾지 못해 패턴을 연결할 수 없습니다. 작품의 채팅방에서 다시 시도해주세요.'); return; }
     closeThemePopover();
     pendingDelete = null;
+    managerSlot = slot;
+    managerSelection = slot === null ? null : draft.themeLinks[storyId].dialogues[slot].patternId;
     renderPatternButtons();
     $('pattern-manager').hidden = false;
-    $('pattern-manager-close').focus();
+    ($('preset-list').querySelector('[aria-pressed=true]') || $('pattern-manager-close')).focus();
   }
 
   function closePatternManager() {
@@ -5634,6 +5755,18 @@
     closePatternEditor();
     closeLinkLists();
     $('pattern-manager').hidden = true;
+  }
+
+  // 새로 추가한 패턴은 슬라이더 테마로 시작한다. 교체는 테마를 유지한다.
+  function applyManagerSelection() {
+    const id = managerSelection, slot = managerSlot;
+    editStory(link => {
+      if (slot !== null) link.dialogues[slot].patternId = id;
+      else if (link.dialogues.length < MAX_STORY_DIALOGUES) link.dialogues.push({ patternId: id, theme: link.slider });
+    });
+    $('sample-input').value = storySample();
+    updatePreview();
+    closePatternManager();
   }
 
   // 패턴에 연결된 작품 수. 누르면 작품명 목록을 펼친다.
@@ -5676,10 +5809,11 @@
   function removeCustomTemplate(id) {
     pendingDelete = null;
     if (editingPatternId === id) closePatternEditor();
+    if (managerSelection === id) managerSelection = null;
     draft.patterns = draft.patterns.filter(pattern => pattern.id !== id);
     for (const [story, link] of Object.entries(draft.themeLinks)) {
       link.dialogues = link.dialogues.filter(item => item.patternId !== id);
-      if (link.slider === 'none' && !link.dialogues.length) delete draft.themeLinks[story];
+      if (link.slider === 'simple' && !link.dialogues.length) delete draft.themeLinks[story];
     }
     $('sample-input').value = storySample();
     renderThemeButtons();
@@ -5723,7 +5857,10 @@
     else if (draft.patterns.length >= MAX_CUSTOM_TEMPLATES) {
       $('pattern-editor-error').textContent = '대사 형식은 ' + MAX_CUSTOM_TEMPLATES + '개까지 저장할 수 있습니다.';
       return;
-    } else draft.patterns.push({ id: newId(), template });
+    } else {
+      managerSelection = newId();
+      draft.patterns.push({ id: managerSelection, template });
+    }
     closePatternEditor();
     if (editing && storyDialogues(draft).some(({ pattern }) => pattern === editing)) $('sample-input').value = storySample();
     renderPatternButtons();
@@ -5752,55 +5889,46 @@
     return samples.length ? samples.join('\n\n') : presets[0].sample;
   }
 
-  // 현재 작품의 테마 연결을 바꾼다. 슬라이더가 미설정이고 패턴이 없으면 연결을 지운다.
+  // 현재 작품의 테마 연결을 바꾼다. 기본값(슬라이더 심플, 패턴 없음)이면 연결을 지운다.
   function editStory(change) {
     if (!storyId) { toast('작품 정보를 찾지 못해 테마를 연결할 수 없습니다. 작품의 채팅방에서 다시 시도해주세요.'); return; }
-    const link = draft.themeLinks[storyId] ||= { name: storyId, slider: 'none', dialogues: [] };
+    const link = draft.themeLinks[storyId] ||= { name: storyId, slider: 'simple', dialogues: [] };
     link.name = storyNames.get(storyId) || link.name;
     change(link);
-    if (link.slider === 'none' && !link.dialogues.length) delete draft.themeLinks[storyId];
+    if (link.slider === 'simple' && !link.dialogues.length) delete draft.themeLinks[storyId];
     renderThemeButtons();
     updatePreview();
   }
 
-  // 새로 연결한 패턴은 슬라이더 테마로 시작한다. 슬라이더가 미설정이면 심플 테마로 시작한다.
-  function usePattern(id) {
-    editStory(link => {
-      if (link.dialogues.length < MAX_STORY_DIALOGUES) link.dialogues.push({ patternId: id, theme: link.slider === 'none' ? 'simple' : link.slider });
-    });
-    $('sample-input').value = storySample();
-    updatePreview();
-    closePatternManager();
+  // 슬라이더바·패턴 행의 테마 버튼을 누르면 그 대상의 테마 목록을 연다. 고른 뒤에도 열어 두어 미리보기를 보며 바꿔볼 수 있다.
+  let themeTarget = null; // 'slider' 또는 패턴 순번
+  function targetTheme(target) {
+    return target === 'slider' ? sliderTheme(draft) : draft.themeLinks[storyId]?.dialogues[target]?.theme;
   }
 
-  // 테마를 누르면 적용할 곳(슬라이더바, 패턴 1~3)을 고른다. 미설정은 슬라이더바에만 쓴다.
-  function openThemePopover(button) {
-    const popover = $('theme-popover'), theme = button.dataset.theme;
+  function openThemePopover(target) {
     if (!storyId) { toast('작품 정보를 찾지 못해 테마를 연결할 수 없습니다. 작품의 채팅방에서 다시 시도해주세요.'); return; }
-    if (!popover.hidden && popover.dataset.theme === theme) { closeThemePopover(); return; }
-    const target = (label, checked, apply) => {
-      const item = make('button', 'theme-popover-item', label);
-      item.type = 'button';
-      item.setAttribute('role', 'menuitemradio');
-      item.setAttribute('aria-checked', String(checked));
-      item.addEventListener('click', () => {
-        closeThemePopover();
-        editStory(apply);
-      });
-      return item;
-    };
-    const dialogues = theme === 'none' ? [] : draft.themeLinks[storyId]?.dialogues || [];
-    popover.dataset.theme = theme;
-    popover.replaceChildren(target('슬라이더바', sliderTheme(draft) === theme, link => { link.slider = theme; }),
-      ...dialogues.map((item, index) => target('패턴 ' + (index + 1), item.theme === theme, link => { link.dialogues[index].theme = theme; })));
-    popover.hidden = false;
-    popover.style.top = button.offsetTop + button.offsetHeight + 3 + 'px';
-    popover.style.left = Math.max(0, Math.min(button.offsetLeft, popover.offsetParent.clientWidth - popover.offsetWidth)) + 'px';
-    popover.querySelector('button').focus();
+    if (!$('theme-popover').hidden && themeTarget === target) { closeThemePopover(); return; }
+    themeTarget = target;
+    $('theme-popover').hidden = false;
+    renderThemeButtons();
+    $('theme-picker').querySelector('[aria-pressed=true]')?.focus();
   }
 
+  // 닫을 때 행을 다시 그리지 않는다. 바깥 누름으로 닫히는 동안 누른 버튼이 사라지면 클릭이 전달되지 않는다.
   function closeThemePopover() {
-    if ($('theme-popover')) $('theme-popover').hidden = true;
+    if (!$('theme-popover') || $('theme-popover').hidden) return;
+    $('theme-popover').hidden = true;
+    themeTarget = null;
+    ui.querySelectorAll('.theme-target-theme[aria-expanded=true]').forEach(button => button.setAttribute('aria-expanded', 'false'));
+  }
+
+  function applyTheme(theme) {
+    const target = themeTarget;
+    editStory(link => {
+      if (target === 'slider') link.slider = theme;
+      else link.dialogues[target].theme = theme;
+    });
   }
 
   // 패턴을 짧게 부른다. 직접 작성한 형식은 코드 블록 울타리를 뺀 첫 줄을 쓴다.
@@ -5808,30 +5936,31 @@
     return pattern.name || (codeTemplate(pattern.template) ?? pattern.template).split('\n')[0];
   }
 
-  // 테마마다 현재 작품에서 쓰는 곳을 표시하고, 아래에 슬라이더바·패턴의 현재 선택을 가로로 놓는다.
+  // 현재 작품의 슬라이더바와 패턴(최대 3개)을 행으로 놓고, 행마다 오른쪽 테마 버튼으로 테마를 고른다.
   function renderThemeButtons() {
-    const slider = sliderTheme(draft), dialogues = draft.themeLinks[storyId]?.dialogues || [];
-    ui.querySelectorAll('.theme-choice').forEach(button => {
-      const uses = [...button.dataset.theme === slider ? ['바'] : [], ...dialogues.flatMap((item, index) => item.theme === button.dataset.theme ? [String(index + 1)] : [])];
-      button.setAttribute('aria-pressed', String(uses.length > 0));
-      button.querySelector('.theme-uses').textContent = uses.join(' ');
-    });
-    const chip = (tag, label, theme, detail) => {
-      const item = make(tag, 'theme-target');
+    const dialogues = draft.themeLinks[storyId]?.dialogues || [];
+    const open = !$('theme-popover').hidden;
+    const row = (target, label, detail, remove) => {
+      const element = make('div', 'theme-target');
+      const theme = targetTheme(target);
       const [, name, symbol] = themes.find(([id]) => id === theme);
-      const text = make('span', 'theme-target-text');
-      text.append(make('span', 'theme-target-label', label), make('span', 'theme-target-name', name));
-      if (detail) text.append(make('code', '', detail));
-      item.append(make('span', 'theme-art ' + theme, symbol), text);
-      return item;
+      const pick = make('button', 'theme-target-theme');
+      pick.type = 'button';
+      pick.title = label + ' 테마 선택';
+      pick.setAttribute('aria-haspopup', 'dialog');
+      pick.setAttribute('aria-expanded', String(open && themeTarget === target));
+      pick.append(make('span', 'theme-art ' + theme, symbol), make('span', 'theme-target-name', name), make('span', 'theme-target-caret', '▾'));
+      pick.addEventListener('click', () => openThemePopover(target));
+      element.append(make('span', 'theme-target-label', label), detail, pick, remove);
+      return element;
     };
-    const targets = [chip('div', '슬라이더바', slider)];
+    const rows = [row('slider', '슬라이더바', make('span', 'theme-target-detail'), make('span'))];
     dialogues.forEach((dialogue, index) => {
-      const pattern = findPattern(draft, dialogue.patternId), item = make('div', 'theme-target-item');
-      const open = chip('button', '패턴 ' + (index + 1), dialogue.theme, patternLabel(pattern));
-      open.type = 'button';
-      open.title = (pattern.hint || pattern.template) + '\n\n누르면 대사 패턴 관리';
-      open.addEventListener('click', openPatternManager);
+      const pattern = findPattern(draft, dialogue.patternId);
+      const change = make('button', 'theme-target-detail', patternLabel(pattern));
+      change.type = 'button';
+      change.title = (pattern.hint || pattern.template) + '\n\n누르면 다른 패턴으로 교체';
+      change.addEventListener('click', () => openPatternManager(index));
       const unlink = make('button', 'bookmark-icon theme-target-remove', '×');
       unlink.type = 'button';
       unlink.setAttribute('aria-label', '패턴 ' + (index + 1) + ' 연결 해제');
@@ -5840,18 +5969,23 @@
         $('sample-input').value = storySample();
         updatePreview();
       });
-      item.append(open, unlink);
-      targets.push(item);
+      rows.push(row(index, '패턴 ' + (index + 1), change, unlink));
     });
     if (dialogues.length < MAX_STORY_DIALOGUES) {
-      const add = make('button', 'theme-target-add', '+ 패턴');
+      const add = make('button', 'theme-target-add', '+ 패턴 추가 (' + dialogues.length + '/' + MAX_STORY_DIALOGUES + ')');
       add.type = 'button';
-      add.setAttribute('aria-label', '대사 패턴 추가');
-      add.addEventListener('click', openPatternManager);
-      targets.push(add);
+      add.addEventListener('click', () => openPatternManager());
+      rows.push(add);
     }
-    targets.push(make('span', 'theme-target-count', '(' + dialogues.length + '/' + MAX_STORY_DIALOGUES + ')'));
-    $('theme-targets').replaceChildren(...targets);
+    $('theme-targets').replaceChildren(...rows);
+    if (!open) return;
+    const anchor = ui.querySelector('.theme-target-theme[aria-expanded=true]');
+    if (!anchor) { closeThemePopover(); return; }
+    const theme = targetTheme(themeTarget);
+    $('theme-popover-title').textContent = (themeTarget === 'slider' ? '슬라이더바' : '패턴 ' + (themeTarget + 1)) + ' 테마';
+    ui.querySelectorAll('.theme-choice').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.theme === theme)));
+    const popover = $('theme-popover');
+    popover.style.top = anchor.getBoundingClientRect().bottom - popover.offsetParent.getBoundingClientRect().top + 4 + 'px';
   }
 
   // 등록한 폰트를 미리보기 글자와 이름으로 표시한다. 선택한 폰트를 다시 누르면 기본 폰트로 돌아간다.
@@ -7061,7 +7195,7 @@
     const theme = sliderTheme(settings);
     if (chronicleHost.dataset.theme !== theme) {
       chronicleHost.dataset.theme = theme;
-      const themed = !['none', 'ashen', 'grave'].includes(theme);
+      const themed = !['ashen', 'grave'].includes(theme);
       chronicleHost.toggleAttribute('data-slider-themed', themed);
       chronicleUI.querySelector('.chronicle-cap svg').innerHTML = chronicleEmblems[theme] || chronicleEmblems.none;
     }
@@ -7209,7 +7343,7 @@
     if (bookmarkPopoverKey && !path.includes(bookmarkPopover) && !path.includes(bookmarkAnchor) && !bookmarkTarget) closeBookmarkPopover();
     if ($('bookmark-browser') && !$('bookmark-browser').hidden && !path.includes($('bookmark-browser')) && !path.includes($('bookmark-rooms'))) $('bookmark-browser').hidden = true;
     closeLinkLists(path);
-    if ($('theme-popover') && !$('theme-popover').hidden && !path.some(node => node.matches?.('#theme-popover,.theme-choice'))) closeThemePopover();
+    if ($('theme-popover') && !$('theme-popover').hidden && !path.some(node => node.matches?.('#theme-popover,.theme-target-theme'))) closeThemePopover();
     if (event.target.closest?.('button[aria-label="메시지 검색"]')) crackNavigation.showSearch();
   }, true);
   doc.addEventListener('pointerup', () => { sliderDragging = false; }, true);
