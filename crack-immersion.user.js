@@ -4125,6 +4125,13 @@
     [data-cc-focus-navigation] [role="toolbar"][aria-label="검색 결과 이동"] {
       display: none !important;
     }
+
+    /* 1024px 미만에서 크랙은 검색창 아래에 투명한 제목줄을 두므로, 검색창을 숨긴 슬라이더 이동 중에는 그 자리도 접는다. */
+    @media (width < 64rem) {
+      [data-cc-focus-navigation] div:has(> [role="toolbar"][aria-label="검색 결과 이동"]) .max-lg\:invisible {
+        display: none !important;
+      }
+    }
   `;
 
   const commonCSS = GM_getResourceText('ccCommon');
