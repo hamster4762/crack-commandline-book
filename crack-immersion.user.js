@@ -2,7 +2,7 @@
 // @name         크랙 몰입모드
 // @namespace    crack-commandline
 // @icon         https://github.com/hamster4762/crack-commandline-book/raw/refs/heads/main/images/crack-commandline.svg
-// @version      2.0.0.0
+// @version      3.0.0.0
 // @description  PC·모바일 지원. !몰입모드로 화면과 대사 테마를 설정하고 F9로 몰입모드를 전환합니다.  (version 관리방식: 데이터구조버전.크랙UI변경.기능추가및수정.버그수정)
 // @match        https://crack.wrtn.ai/*
 // @run-at       document-start
@@ -27,19 +27,19 @@
 /*
  * 영구 데이터 (core 저장소 crack-immersion, Local·Firebase 공통)
  * ├─ meta
- * │  └─ version: 2
- * └─ v2
+ * │  └─ version: 3
+ * └─ v3
  *    ├─ config
  *    │  ├─ hideLeft, hideTop, closeRight, autoGrow, showSlider: boolean
- *    │  ├─ theme: string                    // themes[][0]
  *    │  ├─ fontSize: number                 // 80~200, 10 단위
  *    │  ├─ fontId: string | null            // fonts[].id, null = 기본 폰트
  *    │  ├─ autoPronunciation: boolean
  *    │  ├─ pronunciationLanguage: 'auto' | 'ja' | 'zh' | 'yue' | 'en' | 'ro' | 'bg' | 'de'
  *    │  ├─ englishPronunciation: 'exclude' | 'mixed' | 'all'  // 자동 감지에서 영어 구간 처리
- *    │  ├─ patterns: [{ id, template }]     // 사용자 대사 형식, 최대 100개
- *    │  ├─ patternLinks
- *    │  │  └─ {작품 ID}: { name, patternId } // patternId = presets[].id | patterns[].id
+ *    │  ├─ patterns: [{ id, template }]     // 사용자 대사 형식, 최대 100개. ``` 로 감싼 형식은 코드 블록 안에서 줄마다 인식
+ *    │  ├─ themeLinks
+ *    │  │  └─ {작품 ID}: { name, slider, dialogues: [{ patternId, theme }] }
+ *    │  │     // slider = themes[][0], dialogues 최대 3개, patternId = presets[].id | patterns[].id, theme = themes[][0] ('none' 제외)
  *    │  └─ fonts: [{ id, name, source }]    // source = 웹폰트 CSS
  *    ├─ portraits
  *    │  ├─ revision: number                 // 이미지 캐시 기준값
@@ -118,18 +118,25 @@
     ['aurora', '은빛 방패', '✦'],
     ['peach', '파스텔 구름', '☁'],
     ['kowloon', '붉은 벽지', '❦'],
-    ['chuhan', '비단 매화', '❀']
+    ['chuhan', '비단 매화', '❀'],
+    ['imessage', 'iMessage', '◖'],
+    ['kakao', '카카오톡', 'TALK'],
+    ['discord', '디스코드', '◉'],
+    ['gamechat', '게임 채팅', '◆']
   ];
+  // 메신저 계열은 빈 줄·공백만 사이에 둔 대사를 한 창으로 잇고, 같은 화자가 이어지면 이름을 생략한다.
+  const MESSENGER_THEMES = ['imessage', 'kakao', 'discord', 'gamechat'];
+  const MAX_STORY_DIALOGUES = 3;
 
   // 영구 저장 구조 버전. 데이터는 'v' + 버전 경로 아래에 두고 버전은 meta/version에 기록한다.
-  const DATA_VERSION = 2;
-  const CONFIG_PATH = 'v2/config';
-  const PORTRAITS_PATH = 'v2/portraits';
-  const BOOKMARKS_PATH = 'v2/bookmarks';
+  const DATA_VERSION = 3;
+  const CONFIG_PATH = 'v3/config';
+  const PORTRAITS_PATH = 'v3/portraits';
+  const BOOKMARKS_PATH = 'v3/bookmarks';
 
-  // 화면 설정, 대사 테마, 대사 패턴, 폰트를 저장한다. 키 배정은 이 스크립트에서 다루지 않는다.
+  // 화면 설정, 작품별 테마, 대사 패턴, 폰트를 저장한다. 키 배정은 이 스크립트에서 다루지 않는다.
   // patterns·fonts의 id는 randomUUID, 기본 패턴의 id는 presets[].id라 서로 겹치지 않는다.
-  // patternLinks는 작품 ID별로 연결한 패턴이며, 연결이 없는 작품은 대사 패턴을 적용하지 않는다.
+  // themeLinks는 작품 ID별 슬라이더 테마와 대사 패턴(패턴마다 테마)이며, 연결이 없는 작품은 대사 패턴을 적용하지 않는다.
   function defaultSettings() {
     return {
       hideLeft: true,
@@ -137,14 +144,13 @@
       closeRight: true,
       autoGrow: true,
       showSlider: true,
-      theme: 'none',
       fontSize: 100,
       fontId: null,
       autoPronunciation: false,
       pronunciationLanguage: 'auto',
       englishPronunciation: 'exclude',
       patterns: [],
-      patternLinks: {},
+      themeLinks: {},
       fonts: []
     };
   }
@@ -162,7 +168,6 @@
     for (const key of ['hideLeft', 'hideTop', 'closeRight', 'autoGrow', 'showSlider', 'autoPronunciation']) {
       if (typeof value[key] === 'boolean') next[key] = value[key];
     }
-    if (themes.some(([id]) => id === value.theme)) next.theme = value.theme;
     if (Number.isInteger(value.fontSize) && value.fontSize >= 80 && value.fontSize <= 200 && value.fontSize % 10 === 0) next.fontSize = value.fontSize;
     if (['auto', 'ja', 'zh', 'yue', 'en', 'ro', 'bg', 'de'].includes(value.pronunciationLanguage)) next.pronunciationLanguage = value.pronunciationLanguage;
     if (['exclude', 'mixed', 'all'].includes(value.englishPronunciation)) next.englishPronunciation = value.englishPronunciation;
@@ -175,10 +180,16 @@
       templates.add(template);
       next.patterns.push({ id: item.id, template });
     }
-    const links = value.patternLinks && typeof value.patternLinks === 'object' ? value.patternLinks : {};
+    const isTheme = id => themes.some(([theme]) => theme === id);
+    const links = value.themeLinks && typeof value.themeLinks === 'object' ? value.themeLinks : {};
     for (const [story, link] of Object.entries(links)) {
-      if (!ids.has(link?.patternId)) continue;
-      next.patternLinks[story] = { name: typeof link.name === 'string' && link.name.trim() ? link.name.trim() : story, patternId: link.patternId };
+      const slider = isTheme(link?.slider) ? link.slider : 'none', dialogues = [];
+      for (const item of Array.isArray(link?.dialogues) ? link.dialogues : []) {
+        if (dialogues.length < MAX_STORY_DIALOGUES && ids.has(item?.patternId) && isTheme(item.theme) && item.theme !== 'none' &&
+          !dialogues.some(other => other.patternId === item.patternId)) dialogues.push({ patternId: item.patternId, theme: item.theme });
+      }
+      if (slider === 'none' && !dialogues.length) continue;
+      next.themeLinks[story] = { name: typeof link.name === 'string' && link.name.trim() ? link.name.trim() : story, slider, dialogues };
     }
     for (const font of Array.isArray(value.fonts) ? value.fonts : []) {
       const name = typeof font?.name === 'string' ? font.name.trim() : '';
@@ -189,10 +200,27 @@
     return next;
   }
 
-  // 현재 작품에 연결된 패턴. 기본 패턴은 regex, 사용자 패턴은 template을 가진다.
-  function linkedPattern(config) {
-    const id = config.patternLinks[storyId]?.patternId;
+  // 기본 패턴은 regex, 사용자 패턴은 template을 가진다.
+  function findPattern(config, id) {
     return presets.find(preset => preset.id === id) || config.patterns.find(pattern => pattern.id === id) || null;
+  }
+
+  // ``` 로 감싼 사용자 형식은 코드 블록 안의 한 줄 형식을 돌려준다.
+  function codeTemplate(template) {
+    return /^\x60\x60\x60[^\n]*\n([\s\S]+)\n\x60\x60\x60$/.exec(template || '')?.[1] ?? null;
+  }
+
+  // 현재 작품의 슬라이더 테마.
+  function sliderTheme(config) {
+    return config.themeLinks[storyId]?.slider || 'none';
+  }
+
+  // 현재 작품에 연결된 대사 패턴과 테마. 코드 블록 형식은 code에 블록 안 형식을 둔다.
+  function storyDialogues(config) {
+    return (config.themeLinks[storyId]?.dialogues || []).map(link => {
+      const pattern = findPattern(config, link.patternId);
+      return { pattern, theme: link.theme, code: codeTemplate(pattern.template) };
+    });
   }
 
   // 선택한 폰트의 웹폰트 CSS. 선택하지 않았으면 빈 문자열이다.
@@ -571,17 +599,32 @@
     });
   }
 
-  // meta/version이 없으면 v1 데이터를 v2로 옮긴다. 더 높은 버전이면 읽거나 저장하지 않는다.
+  // meta/version이 없으면 v1, 2면 v2 데이터를 v3으로 옮긴다. 더 높은 버전이면 읽거나 저장하지 않는다.
   async function prepareStorage() {
     const version = await book.load('meta/version');
     if (version === DATA_VERSION) return;
-    if (version !== null) {
+    if (version !== null && version !== 2) {
       throw new Error(Number(version) > DATA_VERSION
         ? '최신 버전의 몰입모드로 저장된 데이터입니다. 스크립트를 업데이트해주세요.'
         : '저장 데이터의 버전(' + version + ')을 확인할 수 없습니다.');
     }
-    // 최상위 전체를 한 번에 교체해 v1 경로가 남지 않게 한다.
-    await book.save(await migrateV1(await book.load() || {}));
+    // 최상위 전체를 한 번에 교체해 이전 버전 경로가 남지 않게 한다.
+    const value = await book.load() || {};
+    await book.save(version === 2 ? migrateV2(value) : await migrateV1(value));
+  }
+
+  // v2: 대사 테마(theme) 하나를 모든 작품에 쓰고 작품마다 패턴 하나(patternLinks)를 연결했다.
+  // 연결된 작품만 그 테마를 슬라이더와 패턴에 옮긴다. 미설정 테마로 연결한 패턴은 심플 테마로 옮긴다.
+  function migrateV2(value) {
+    const { theme, patternLinks, ...old } = value.v2?.config || {};
+    const themeLinks = {};
+    for (const [story, link] of Object.entries(patternLinks && typeof patternLinks === 'object' ? patternLinks : {})) {
+      themeLinks[story] = { name: link?.name, slider: theme, dialogues: [{ patternId: link?.patternId, theme: theme === 'none' ? 'simple' : theme }] };
+    }
+    const v3 = { config: normalizeSettings({ ...old, themeLinks }) };
+    if (value.v2?.portraits) v3.portraits = value.v2.portraits;
+    if (value.v2?.bookmarks) v3.bookmarks = value.v2.bookmarks;
+    return { meta: { version: DATA_VERSION }, v3 };
   }
 
   // v1: config(version 1)·images·updatedAt·bookmarks가 최상위에 있다. 공용 대사 패턴은 연결할 작품이 없어 옮기지 않는다.
@@ -597,10 +640,10 @@
       config.fonts = [{ id: newId(), name: name || '기존 폰트', source: css }];
       config.fontId = config.fonts[0].id;
     }
-    const v2 = { config };
-    if (Array.isArray(value.images) && value.images.length) v2.portraits = { revision: value.updatedAt ?? Date.now(), items: value.images };
-    if (value.bookmarks) v2.bookmarks = value.bookmarks;
-    return { meta: { version: DATA_VERSION }, v2 };
+    const v3 = { config };
+    if (Array.isArray(value.images) && value.images.length) v3.portraits = { revision: value.updatedAt ?? Date.now(), items: value.images };
+    if (value.bookmarks) v3.bookmarks = value.bookmarks;
+    return { meta: { version: DATA_VERSION }, v3 };
   }
 
   // 채팅방 진입 시 config·북마크·이미지 버전을 함께 읽는다.
@@ -1111,6 +1154,8 @@
             <span class="field-caption" id="font-list-label">폰트</span>
             <div class="font-list" id="font-list" role="group" aria-labelledby="font-list-label"></div>
           </div>
+          <div class="theme-targets" id="theme-targets" role="group" aria-label="현재 작품의 슬라이더바와 대사 패턴"></div>
+          <div class="theme-popover" id="theme-popover" role="menu" hidden=""></div>
         </section>
         <section class="sample-section">
           <div class="sample-heading">
@@ -1126,15 +1171,6 @@
           <div id="dialogue-preview" class="dialogue-preview"></div>
           <label class="field-label" for="sample-input">예시 원문 <span>직접 바꿔볼 수 있습니다</span></label>
           <textarea id="sample-input" class="text-input sample-input" spellcheck="false"></textarea>
-        </section>
-        <section class="section pattern-section">
-          <div class="section-heading">
-            <div class="section-title">
-              <span class="section-icon" aria-hidden="true">◆</span>
-              <h2>대사 인식 패턴</h2>
-            </div>
-          </div>
-          <div id="preset-list" class="preset-list" role="group" aria-label="대사 패턴"></div>
         </section>
         <section class="section speaker-section">
           <div class="section-heading">
@@ -1157,14 +1193,16 @@
               <span class="section-icon" aria-hidden="true">◆</span>
               <h2>자동 발음</h2>
             </div>
+            <input class="switch" id="auto-pronunciation" type="checkbox" aria-label="발음 자동 생성" title="원문에 발음이 없을 때 대사에서 한글 발음을 생성합니다">
           </div>
-          <label class="setting-line"><span>발음 자동 생성<small>원문에 발음이 없을 때 대사에서 한글 발음 생성</small></span><input class="switch" id="auto-pronunciation" type="checkbox"></label>
-          <label class="field-label" for="pronunciation-language">대사 언어</label>
-          <select class="text-input" id="pronunciation-language" disabled><option value="auto">자동 감지 → 한글 발음</option><option value="ja">일본어 → 한글 발음</option><option value="zh">중국어(보통화) → 한글 발음</option><option value="yue">중국어(광둥어) → 한글 발음</option><option value="en">영어 → 한글 발음</option><option value="ro">루마니아어 → 한글 발음</option><option value="bg">불가리아어 → 한글 발음</option><option value="de">독일어 → 한글 발음</option></select>
-          <span class="field-label" id="english-pronunciation-label">자동 감지의 영어 발음</span>
-          <div class="scene-mode english-mode" role="group" aria-labelledby="english-pronunciation-label"><button type="button" data-english-mode="exclude" aria-pressed="true" title="영어는 원문 그대로 둡니다">제외</button><button type="button" data-english-mode="mixed" aria-pressed="false" title="다른 언어와 섞인 대사에서만 영어 발음을 표시합니다">혼용만</button><button type="button" data-english-mode="all" aria-pressed="false" title="영어로만 된 대사에도 발음을 표시합니다">전체</button></div>
+          <div class="pronunciation-options">
+            <label class="field-caption" for="pronunciation-language">대사 언어</label>
+            <select class="text-input" id="pronunciation-language" disabled><option value="auto">자동 감지</option><option value="ja">일본어</option><option value="zh">중국어(보통화)</option><option value="yue">중국어(광둥어)</option><option value="en">영어</option><option value="ro">루마니아어</option><option value="bg">불가리아어</option><option value="de">독일어</option></select>
+            <span class="field-caption" id="english-pronunciation-label" title="자동 감지에서 영어 구간 처리">영어</span>
+            <div class="scene-mode english-mode" role="group" aria-labelledby="english-pronunciation-label"><button type="button" data-english-mode="exclude" aria-pressed="true" title="영어는 원문 그대로 둡니다">제외</button><button type="button" data-english-mode="mixed" aria-pressed="false" title="다른 언어와 섞인 대사에서만 영어 발음을 표시합니다">혼용만</button><button type="button" data-english-mode="all" aria-pressed="false" title="영어로만 된 대사에도 발음을 표시합니다">전체</button></div>
+          </div>
+          <div class="dictionary-list" id="pronunciation-status" role="status"></div>
           <small class="template-help">인명·고유명사의 읽기는 실제 발음과 다를 수 있습니다.</small>
-          <small class="template-help" id="pronunciation-status" role="status">자동 발음 꺼짐 · 사전 미로드</small>
           <small class="template-help">사전 출처: <a href="https://github.com/hexenq/kuroshiro-analyzer-kuromoji" target="_blank" rel="noopener noreferrer">Kuromoji Analyzer (MIT)</a> · <a href="https://github.com/takuyaa/kuromoji.js" target="_blank" rel="noopener noreferrer">Kuromoji (Apache-2.0)</a> · <a href="https://github.com/Doublevil/JmdictFurigana" target="_blank" rel="noopener noreferrer">JMdictFurigana / Doublevil</a> · <a href="https://www.edrdg.org/jmdict/j_jmdict.html" target="_blank" rel="noopener noreferrer">JMdict / EDRDG (CC BY-SA)</a> · <a href="https://github.com/zh-lx/pinyin-pro" target="_blank" rel="noopener noreferrer">pinyin-pro (MIT)</a> · <a href="https://github.com/CanCLID/to-jyutping" target="_blank" rel="noopener noreferrer">to-jyutping (BSD-2-Clause)</a> · <a href="https://github.com/nitotm/efficient-language-detector-js" target="_blank" rel="noopener noreferrer">eld (Apache-2.0)</a> · <a href="https://github.com/hangulize/hangulize" target="_blank" rel="noopener noreferrer">한글라이즈 (MIT)</a> · <a href="https://github.com/siffash/transliterate-any-to-any" target="_blank" rel="noopener noreferrer">transliterate-any-to-any (Apache-2.0)</a></small>
         </section>
       </div>
@@ -1187,6 +1225,13 @@
       </header>
       <div id="bookmark-browser-list"></div>
     </section>
+    <section class="pattern-editor pattern-manager" id="pattern-manager" role="dialog" aria-labelledby="pattern-manager-title" hidden="">
+      <header class="bookmark-browser-heading">
+        <strong id="pattern-manager-title">대사 패턴</strong>
+        <button class="bookmark-icon" id="pattern-manager-close" aria-label="대사 패턴 창 닫기">×</button>
+      </header>
+      <div id="preset-list" class="preset-list" role="group" aria-label="대사 패턴"></div>
+    </section>
     <section class="pattern-editor" id="pattern-editor" role="dialog" aria-labelledby="pattern-editor-title" hidden="">
       <header class="bookmark-browser-heading">
         <strong id="pattern-editor-title">대사 형식 추가</strong>
@@ -1194,7 +1239,7 @@
       </header>
       <label class="field-label" for="template-input">대사 형식</label>
       <textarea id="template-input" class="text-input template-input" spellcheck="false" maxlength="4096" placeholder="&gt; {name} ―&#10;&gt; &quot;{speech}&quot;&#10;&gt; ({translation})"></textarea>
-      <small class="template-help"><code>{name}</code> 이름 · <code>{translatedName}</code> 번역명 · <code>{speech}</code> 대사(필수) · <code>{translation}</code> 번역 · <code>{pronunciation}</code> 발음</small>
+      <small class="template-help"><code>{name}</code> 이름 · <code>{translatedName}</code> 번역명 · <code>{speech}</code> 대사(필수) · <code>{translation}</code> 번역 · <code>{pronunciation}</code> 발음<br>형식 전체를 <code>&#96;&#96;&#96;</code> 줄로 감싸면 코드 블록 안에서 줄마다 인식합니다.</small>
       <small class="template-help pattern-editor-error" id="pattern-editor-error" role="alert"></small>
       <div class="pattern-editor-actions">
         <button class="button subtle" id="pattern-editor-cancel">취소</button>
@@ -2641,6 +2686,168 @@
       box-shadow: inset 3px 0 #5a4a3c,inset -3px 0 #5a4a3c;
     }
 
+    /* 테마 적용 대상 선택: 테마를 누르면 슬라이더바·패턴 중 적용할 곳을 고른다. */
+    .theme-section {
+      position: relative;
+    }
+
+    .theme-uses {
+      margin-left: auto;
+      color: #d8bb7e;
+      font: 9px/1 Consolas,monospace;
+      white-space: nowrap;
+    }
+
+    .theme-popover {
+      position: absolute;
+      z-index: 4;
+      display: grid;
+      min-width: 110px;
+      padding: 4px;
+      background: #1b2229;
+      border: 1px solid #a58b60;
+      border-radius: 3px;
+      box-shadow: 0 6px 18px #0008;
+    }
+
+    .cc-ui .theme-popover-item {
+      padding: 6px 10px;
+      text-align: left;
+      color: #c8d3cc;
+      font-size: 11px;
+    }
+
+    .cc-ui .theme-popover-item:hover {
+      background: #c5a77118;
+    }
+
+    .theme-popover-item[aria-checked=true]::after {
+      content: ' ✓';
+      color: #d8bb7e;
+    }
+
+    /* 현재 작품의 슬라이더바와 패턴(최대 3개)을 가로로 표시한다. */
+    .theme-targets {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: stretch;
+      gap: 5px;
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid #59645b55;
+    }
+
+    .theme-target-item {
+      position: relative;
+      display: flex;
+      min-width: 0;
+    }
+
+    .cc-ui .theme-target {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      max-width: 210px;
+      padding: 4px 8px 4px 5px;
+      border: 1px solid #54605b;
+      border-radius: 2px;
+      background: #172129;
+      text-align: left;
+    }
+
+    .cc-ui .theme-target-item .theme-target {
+      padding-right: 24px;
+    }
+
+    .theme-target-text {
+      display: grid;
+      min-width: 0;
+      line-height: 1.35;
+    }
+
+    .theme-target-label {
+      color: #c1a777;
+      font: 600 9px 'Malgun Gothic',sans-serif;
+    }
+
+    .theme-target-name {
+      color: #dce3df;
+      font-size: 10px;
+    }
+
+    .theme-target code {
+      overflow: hidden;
+      color: #748b93;
+      font-size: 9px;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .cc-ui .theme-target-remove {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+    }
+
+    .cc-ui .theme-target-add {
+      padding: 4px 10px;
+      border: 1px dashed #56635f;
+      border-radius: 2px;
+      color: #c5a771;
+      font-size: 10px;
+    }
+
+    .theme-target-count {
+      align-self: center;
+      color: #748b93;
+      font: 10px Consolas,monospace;
+    }
+
+    /* 대사 패턴 관리 창. */
+    .pattern-manager .preset-list {
+      grid-template-columns: minmax(0, 1fr);
+      margin-top: 10px;
+    }
+
+    .pattern-manager .preset-item {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .cc-ui .pattern-manager .preset-use {
+      padding: 6px 9px;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+
+    .theme-art:is(.imessage,.kakao,.discord,.gamechat) {
+      font: 700 12px/1 'Malgun Gothic',sans-serif;
+    }
+
+    .theme-art.imessage {
+      background: #0a84ff;
+      color: #fff;
+    }
+
+    .theme-art.kakao {
+      background: #fee500;
+      color: #3c1e1e;
+      font-size: 7px;
+    }
+
+    .theme-art.discord {
+      background: #5865f2;
+      color: #fff;
+    }
+
+    .theme-art.gamechat {
+      background: #0b0f19;
+      color: #d9b878;
+      box-shadow: inset 0 0 0 1px #b8975a88;
+    }
+
     .speaker-form {
       display: flex;
       gap: 5px;
@@ -3891,7 +4098,7 @@
     .theme-panel {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      grid-template-areas: "themes speakers" "preview preview" "patterns patterns" "pronunciation pronunciation";
+      grid-template-areas: "themes speakers" "preview pronunciation";
       gap: 10px 20px;
       align-content: start;
     }
@@ -3904,10 +4111,6 @@
       grid-area: preview;
     }
 
-    .pattern-section {
-      grid-area: patterns;
-    }
-
     .speaker-section {
       grid-area: speakers;
     }
@@ -3917,19 +4120,56 @@
     }
 
     #pronunciation-language {
-      width: 100%;
+      min-width: 0;
+      padding: 4px 6px;
       color: #c5ceca;
       background: #101820;
     }
 
-    #pronunciation-status {
-      white-space: pre-line;
+    /* 자동 발음: 대사 언어와 영어 처리를 한 줄에, 사전은 이름과 상태를 다른 색으로 가로 나열한다. */
+    .pronunciation-options {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+      align-items: center;
+      gap: 6px 8px;
     }
+
+    .pronunciation-options .field-caption {
+      color: #c1a777;
+      font: 600 10px/1.5 'Malgun Gothic',sans-serif;
+    }
+
+    .dictionary-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 8px;
+    }
+
+    .dictionary {
+      display: inline-flex;
+      gap: 5px;
+      padding: 2px 7px;
+      border: 1px solid #56635f66;
+      border-radius: 10px;
+      font: 10px/1.6 'Malgun Gothic',sans-serif;
+      color: #7d8b8f;
+      overflow-wrap: anywhere;
+    }
+
+    .dictionary b {
+      font-weight: 500;
+      color: #c8d3cc;
+    }
+
+    .dictionary[data-state=loading] { color: #d8bb7e; }
+    .dictionary[data-state=ready] { color: #8fcf9b; border-color: #6fae7c55; }
+    .dictionary[data-state=error] { color: #e6a08f; border-color: #e6a08f66; }
 
     .cc-ui .english-mode button {
       flex: 1;
-      padding: 5px 8px;
-      font-size: 11px;
+      padding: 3px 7px;
+      font-size: 10px;
     }
 
     .cc-ui .english-mode button:disabled {
@@ -4033,14 +4273,18 @@
 
       .theme-picker {
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 6px;
+        gap: 3px 5px;
       }
 
       .cc-ui .theme-choice {
-        min-height: 44px;
-        padding: 6px;
+        min-height: 34px;
+        padding: 3px 5px;
         font-size: 11px;
         white-space: normal;
+      }
+
+      .pronunciation-options {
+        grid-template-columns: auto minmax(0, 1fr);
       }
 
       .cc-ui .preset-choice {
@@ -4121,6 +4365,213 @@
         grid-template-columns: minmax(0, 1fr);
       }
     }
+    /* 메신저 계열 대사 테마(iMessage·카카오톡·디스코드·게임 채팅). 연속 대사는 data-run(묶음)·data-group(같은 화자)으로 잇는다. */
+    /* ── 메신저 공통 ── */
+    .dialogue:is([data-theme=imessage],[data-theme=kakao],[data-theme=discord]){padding:0;border:0;background:none;gap:0;align-items:flex-start}
+    .dialogue:is([data-theme=imessage],[data-theme=kakao],[data-theme=discord]) :is(.dialogue-speech,.dialogue-translation,.dialogue-pronunciation,.dialogue-name,.dialogue-name small){font-family:inherit}
+    .dialogue:is([data-theme=imessage],[data-theme=kakao],[data-theme=discord]) .dialogue-speech{font-size:1em;line-height:inherit}
+    .dialogue-bubble{position:relative;min-width:0}
+
+    /* ── 연속 메시지: 메신저 계열에만 적용 ──
+    대사 사이에 빈 줄·공백만 있으면 한 묶음(data-run), 묶음 안에서 같은 화자가 이어지면 is-continued. */
+    .dialogue:is([data-theme=imessage],[data-theme=kakao],[data-theme=discord]).is-continued .dialogue-name{display:none}
+    .dialogue:is([data-theme=imessage],[data-theme=kakao],[data-theme=discord]).is-continued[data-group] .speaker-portrait{visibility:hidden;height:0}
+
+    /* iMessage */
+    .dialogue[data-theme=imessage]{
+    --bubble:#2c2c2e;--ink:#f5f5f7;--subtle:#98989f;--rule:#ffffff1f;
+    align-items:flex-end;gap:8px;margin:12px 0;
+    font:calc(14.5px * var(--dialogue-font-scale,1))/1.38 -apple-system,BlinkMacSystemFont,"SF Pro Text","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+    }
+    [data-scene-mode=light] .dialogue[data-theme=imessage]{--bubble:#e9e9eb;--ink:#0b0b0c;--subtle:#86868b;--rule:#0000001a}
+    .dialogue[data-theme=imessage]:is([data-run=middle],[data-run=last]){margin-top:6px}
+    .dialogue[data-theme=imessage]:is([data-run=first],[data-run=middle]){margin-bottom:6px}
+    .dialogue[data-theme=imessage].is-continued{margin-top:2px}
+    .dialogue[data-theme=imessage] .speaker-portrait{width:28px;height:28px;border-radius:50%;align-self:flex-end;margin-bottom:1px}
+    .dialogue[data-theme=imessage]:is([data-group=first],[data-group=middle]) .speaker-portrait{visibility:hidden;height:0}
+    .dialogue[data-theme=imessage].is-continued[data-group=last] .speaker-portrait{visibility:visible;height:28px}
+    .dialogue[data-theme=imessage] .speaker-initial{display:grid;place-items:center;color:#fff;font-size:12px;font-weight:600;background:linear-gradient(#a5abb5,#858a94)}
+    .dialogue[data-theme=imessage] .dialogue-body{flex:0 1 auto;max-width:min(80%,540px);display:flex;flex-direction:column;align-items:flex-start}
+    .dialogue[data-theme=imessage] .dialogue-name{margin:0 0 2px 12px;font-size:.76em;font-weight:400;color:var(--subtle);gap:5px}
+    .dialogue[data-theme=imessage] .dialogue-name small{font-size:1em;color:var(--subtle);opacity:.75}
+    .dialogue[data-theme=imessage] .dialogue-bubble{padding:7px 12px 8px;border-radius:18px;background:var(--bubble);color:var(--ink);z-index:0;isolation:isolate}
+    .dialogue[data-theme=imessage] .dialogue-pronunciation{margin:1px 0 0;font-size:.74em;color:var(--subtle)}
+    .dialogue[data-theme=imessage] .dialogue-translation{margin:5px 0 0;padding-top:5px;border-top:1px solid var(--rule);font-size:.88em;color:var(--ink);opacity:.8}
+    .dialogue[data-theme=imessage]:is(:not([data-group]),[data-group=last]) .dialogue-bubble::before{
+    content:'';position:absolute;left:-5px;bottom:0;width:17px;height:21px;background:var(--bubble);
+    -webkit-mask:var(--imessage-tail) left bottom/100% 100% no-repeat;mask:var(--imessage-tail) left bottom/100% 100% no-repeat;z-index:-1;
+    }
+
+    /* 카카오톡: 다크 모드에서도 하늘색 대화방 + 흰 말풍선 유지 */
+    .dialogue[data-theme=kakao]{
+    --panel:#b2c7d9;--bubble:#ffffff;--ink:#191919;--name:#4a5560;--subtle:#6b7782;--rule:#0000001a;
+    display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:9px;
+    margin:12px 0;padding:11px 12px;border-radius:10px;background:var(--panel);
+    font:calc(13.5px * var(--dialogue-font-scale,1))/1.45 "Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:var(--ink);
+    }
+    [data-scene-mode=dark] .dialogue[data-theme=kakao]{box-shadow:0 0 0 1px #ffffff10}
+    .dialogue[data-theme=kakao] .speaker-portrait{grid-column:1;width:40px;height:40px;border-radius:15px;align-self:start}
+    .dialogue[data-theme=kakao] .speaker-initial{display:grid;place-items:center;color:#fff;font-size:15px;font-weight:600;background:#9db1c3}
+    .dialogue[data-theme=kakao] .dialogue-body{grid-column:2;display:flex;flex-direction:column;align-items:flex-start}
+    .dialogue[data-theme=kakao] .dialogue-name{margin:0 0 4px;font-size:.88em;font-weight:400;color:var(--name);gap:5px}
+    .dialogue[data-theme=kakao] .dialogue-name small{font-size:.9em;color:var(--subtle)}
+    .dialogue[data-theme=kakao] .dialogue-bubble{max-width:min(88%,500px);padding:7px 10px 8px;border-radius:11px;background:var(--bubble);box-shadow:0 1px .5px #0000000d}
+    .dialogue[data-theme=kakao]:not(.is-continued) .dialogue-bubble{border-top-left-radius:3px}
+    .dialogue[data-theme=kakao]:not(.is-continued) .dialogue-bubble::before{
+    content:'';position:absolute;left:-6px;top:0;width:8px;height:11px;background:var(--bubble);
+    -webkit-mask:var(--kakao-tail) center/100% 100% no-repeat;mask:var(--kakao-tail) center/100% 100% no-repeat;
+    }
+    .dialogue[data-theme=kakao] .dialogue-pronunciation{margin:1px 0 0;font-size:.78em;color:var(--subtle)}
+    .dialogue[data-theme=kakao] .dialogue-translation{margin:5px 0 0;padding-top:5px;border-top:1px solid var(--rule);font-size:.9em;color:var(--ink);opacity:.78}
+
+    /* 디스코드 */
+    .dialogue[data-theme=discord]{
+    --panel:#313338;--ink:#dbdee1;--name:#f2f3f5;--subtle:#949ba4;--quote:#4e5058;
+    display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:14px;
+    margin:12px 0;padding:9px 14px;border-radius:8px;background:var(--panel);
+    font:calc(14px * var(--dialogue-font-scale,1))/1.375 "gg sans","Noto Sans KR","Malgun Gothic",sans-serif;color:var(--ink);
+    }
+    [data-scene-mode=light] .dialogue[data-theme=discord]{--panel:#f2f3f5;--ink:#313338;--name:#060607;--subtle:#5c5e66;--quote:#c4c9ce}
+    .dialogue[data-theme=discord] .speaker-portrait{grid-column:1;width:40px;height:40px;border-radius:50%;align-self:start;margin-top:2px}
+    .dialogue[data-theme=discord] .speaker-initial{display:grid;place-items:center;color:#fff;font-size:16px;font-weight:600;background:#5865f2}
+    .dialogue[data-theme=discord] .dialogue-body{grid-column:2}
+    .dialogue[data-theme=discord] .dialogue-name{margin:0 0 1px;font-size:1.04em;font-weight:600;color:var(--name);gap:6px;align-items:baseline}
+    .dialogue[data-theme=discord] .dialogue-name small{font-size:.74em;font-weight:500;color:var(--subtle)}
+    .dialogue[data-theme=discord] .dialogue-pronunciation{margin:1px 0 0;font-size:.8em;color:var(--subtle)}
+    .dialogue[data-theme=discord] .dialogue-translation{margin:4px 0 1px;padding:0 0 0 12px;border-left:4px solid var(--quote);border-radius:2px;font-size:1em;color:var(--ink)}
+    .dialogue[data-theme=discord]:not([data-run]),.dialogue[data-theme=discord][data-run=last]{padding-bottom:10px}
+
+    /* 카톡·디코·게임 채팅: 한 묶음을 한 창으로 이어 붙인다. */
+    .dialogue:is([data-theme=kakao],[data-theme=discord]):is([data-run=middle],[data-run=last]){margin-top:0;border-top-left-radius:0;border-top-right-radius:0}
+    .dialogue:is([data-theme=kakao],[data-theme=discord]):is([data-run=first],[data-run=middle]){margin-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0;padding-bottom:0}
+    .dialogue[data-theme=kakao]:is([data-run=middle],[data-run=last]){padding-top:12px}
+    .dialogue[data-theme=kakao].is-continued{padding-top:4px}
+    .dialogue[data-theme=discord]:is([data-run=middle],[data-run=last]){padding-top:14px}
+    .dialogue[data-theme=discord].is-continued{padding-top:2px}
+
+    /* ── 코드블록 안에서 형식에 맞지 않는 줄: 지우지 않고 같은 창 안에 안내 줄로 표시 ── */
+    .dialogue.is-note{display:block}
+    .dialogue.is-note .dialogue-note{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+    .dialogue[data-theme=imessage].is-note{margin:10px 0 8px;text-align:center}
+    .dialogue[data-theme=imessage].is-note .dialogue-note{font-size:.76em;color:var(--subtle)}
+    .dialogue[data-theme=kakao].is-note{padding:10px 12px 2px;text-align:center}
+    .dialogue[data-theme=kakao].is-note .dialogue-note{display:inline-block;padding:3px 11px;border-radius:11px;background:#0000002a;color:#fff;font-size:.8em}
+    .dialogue[data-theme=discord].is-note{padding:10px 14px 2px 68px}
+    .dialogue[data-theme=discord].is-note .dialogue-note{position:relative;color:var(--subtle);font-size:.92em}
+    .dialogue[data-theme=discord].is-note .dialogue-note::before{content:'→';position:absolute;left:-36px;color:#23a55a;font-weight:700}
+
+    .dialogue[data-theme=imessage]{--imessage-tail:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2017%2021%22%20preserveAspectRatio%3D%22none%22%3E%3Cpath%20d%3D%22M5%200H17V21H1.2C3.9%2020.6%206.3%2019.3%207.6%2017.2%205.8%2014%205%209.5%205%200Z%22%20fill%3D%22%23000%22%2F%3E%3C%2Fsvg%3E")}
+    .dialogue[data-theme=kakao]{--kakao-tail:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%208%2011%22%20preserveAspectRatio%3D%22none%22%3E%3Cpath%20d%3D%22M8%200V11C6.8%207.2%204.2%203.6%200%201.2%202.6.3%205.2%200%208%200Z%22%20fill%3D%22%23000%22%2F%3E%3C%2Fsvg%3E")}
+
+    /* ── 게임 채팅: 남흑색 반투명 창 + 금빛 실선(C) / 툴바·입력칸·스크롤 홈(B) ──
+    한 묶음 = 한 채팅창. 배경은 줄 사이 이음매가 없도록 가로 그라데이션만 쓴다.
+    한 줄 = 이름 : 원문 (발음) ▸ 번역 — 줄바꿈 없이 이어 쓰고 글자 크기·색으로 구분한다. */
+    .dialogue[data-theme=gamechat]{
+    --gold:#c9a768;--line:#b8975a66;--ink:#ddd7c9;--speaker:#e8cc8e;--subtle:#8e9aab;--translate:#9fd0bf;--system:#8fbbe6;
+    --panel:linear-gradient(90deg,#070a12f0,#0b0f19da 70%,#0b0f19c8);
+    display:block;position:relative;margin:12px 0;padding:1px 22px 1px 12px;gap:0;border-radius:0;
+    font:calc(12.5px * var(--dialogue-font-scale,1))/1.6 "Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:var(--ink);
+    background:var(--panel);border:0;border-left:1px solid var(--line);border-right:1px solid var(--line);
+    box-shadow:inset -12px 0 0 #00000038,inset -13px 0 0 #b8975a22;
+    }
+    .dialogue[data-theme=gamechat] :is(.dialogue-speech,.dialogue-translation,.dialogue-pronunciation,.dialogue-name,.dialogue-name small,.dialogue-note){font-family:inherit}
+    .dialogue[data-theme=gamechat] .speaker-portrait{display:none}
+    .dialogue[data-theme=gamechat] .dialogue-body{display:block;overflow-wrap:anywhere}
+    .dialogue[data-theme=gamechat] .dialogue-name{display:inline;margin:0;font-size:1em;line-height:inherit;font-weight:600;color:var(--speaker)}
+    .dialogue[data-theme=gamechat] .dialogue-name small{font-size:.86em;font-weight:400;opacity:.7;margin-left:.3em;color:inherit}
+    .dialogue[data-theme=gamechat] .dialogue-name::after{content:' :';margin-right:.4em;color:#c9a76899}
+    .dialogue[data-theme=gamechat] .dialogue-bubble{display:inline}
+    .dialogue[data-theme=gamechat] :is(.dialogue-speech,.dialogue-pronunciation,.dialogue-translation){display:inline;margin:0;font-size:1em;line-height:inherit}
+    .dialogue[data-theme=gamechat] .dialogue-speech{color:var(--ink)}
+    .dialogue[data-theme=gamechat] .dialogue-pronunciation{margin-left:.45em;font-size:.84em;color:var(--subtle)}
+    .dialogue[data-theme=gamechat] .dialogue-pronunciation::before{content:'('}
+    .dialogue[data-theme=gamechat] .dialogue-pronunciation::after{content:')'}
+    .dialogue[data-theme=gamechat] .dialogue-translation{margin-left:.45em;font-size:.94em;color:var(--translate)}
+    .dialogue[data-theme=gamechat] .dialogue-translation::before{content:'▸ ';font-size:.8em;color:#c9a768}
+    .dialogue[data-theme=gamechat] .dialogue-note{margin:0;color:var(--system);white-space:pre-wrap;overflow-wrap:anywhere}
+    .dialogue[data-theme=gamechat]::before,.dialogue[data-theme=gamechat]::after{content:none;position:absolute;pointer-events:none}
+
+    /* 묶음 이어 붙이기 */
+    .dialogue[data-theme=gamechat]:is([data-run=middle],[data-run=last]){margin-top:0}
+    .dialogue[data-theme=gamechat]:is([data-run=first],[data-run=middle]){margin-bottom:0}
+
+    /* 창 머리: 금선 탭 툴바 + 가운데 문장 + 위 모서리 꺾쇠, 스크롤 손잡이는 첫 줄 배경에 */
+    .dialogue[data-theme=gamechat][data-run=first]{
+    padding-top:29px;border-top:1px solid var(--line);
+    background:linear-gradient(#c9a76899,#c9a76899) right 4px top 30px/3px 34px no-repeat,var(--panel);
+    }
+    .dialogue[data-theme=gamechat][data-run=first]::before{
+    content:'';left:-1px;right:-1px;top:-1px;height:23px;
+    background:var(--corner-l) left top/10px 10px no-repeat,var(--corner-r) right top/10px 10px no-repeat,
+    var(--tabs) 12px 100%/150px 15px no-repeat,linear-gradient(#18203099,#0c111dcc);
+    box-shadow:inset 0 -1px 0 var(--line);
+    }
+    .dialogue[data-theme=gamechat][data-run=first]::after{content:'';left:50%;top:-6px;width:44px;height:12px;transform:translateX(-50%);background:var(--crest) center/contain no-repeat}
+
+    /* 창 바닥: 금선 입력칸 + 아래 모서리 꺾쇠 + 작은 문장 */
+    .dialogue[data-theme=gamechat][data-run=last]{padding-bottom:31px;border-bottom:1px solid var(--line)}
+    .dialogue[data-theme=gamechat][data-run=last]::after{
+    content:'';left:8px;right:8px;bottom:7px;height:17px;
+    background:var(--input-mark) right 6px center/9px 9px no-repeat,linear-gradient(#04060b,#0a0e18);
+    box-shadow:0 0 0 1px #b8975a55,inset 0 1px 2px #000;
+    }
+    .dialogue[data-theme=gamechat][data-run=last]::before{
+    content:'';left:-1px;right:-1px;bottom:-1px;height:10px;
+    background:var(--corner-l) left top/10px 10px no-repeat,var(--corner-r) right top/10px 10px no-repeat;transform:scaleY(-1);
+    }
+
+    /* 한 줄짜리(묶음 아님): 툴바·입력칸 없이 테두리와 모서리 꺾쇠만 */
+    .dialogue[data-theme=gamechat]:not([data-run]){padding-top:7px;padding-bottom:7px;padding-right:12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);box-shadow:none}
+    .dialogue[data-theme=gamechat]:not([data-run])::before{content:'';inset:-1px;background:var(--corner-l) left top/10px 10px no-repeat,var(--corner-r) right top/10px 10px no-repeat,var(--corner-bl) left bottom/10px 10px no-repeat,var(--corner-br) right bottom/10px 10px no-repeat}
+
+    .dialogue[data-theme=gamechat]{
+    --corner-l:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cg%20transform%3D%22%22%3E%3Cpath%20d%3D%22M.5%209.5V.5H9.5%22%20fill%3D%22none%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%221%22%2F%3E%3Cpath%20d%3D%22M2.5%206V2.5H6%22%20fill%3D%22none%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.6%22%20opacity%3D%22.7%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");--corner-r:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cg%20transform%3D%22translate(10%200)%20scale(-1%201)%22%3E%3Cpath%20d%3D%22M.5%209.5V.5H9.5%22%20fill%3D%22none%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%221%22%2F%3E%3Cpath%20d%3D%22M2.5%206V2.5H6%22%20fill%3D%22none%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.6%22%20opacity%3D%22.7%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
+    --corner-bl:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cg%20transform%3D%22translate(0%2010)%20scale(1%20-1)%22%3E%3Cpath%20d%3D%22M.5%209.5V.5H9.5%22%20fill%3D%22none%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%221%22%2F%3E%3Cpath%20d%3D%22M2.5%206V2.5H6%22%20fill%3D%22none%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.6%22%20opacity%3D%22.7%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");--corner-br:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cg%20transform%3D%22translate(10%2010)%20scale(-1%20-1)%22%3E%3Cpath%20d%3D%22M.5%209.5V.5H9.5%22%20fill%3D%22none%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%221%22%2F%3E%3Cpath%20d%3D%22M2.5%206V2.5H6%22%20fill%3D%22none%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.6%22%20opacity%3D%22.7%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
+    --tabs:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20150%2015%22%3E%3Cpath%20d%3D%22M112.5%2015V4L115.5%201H145.5L148.5%204V15%22%20fill%3D%22%230c111d%22%20stroke%3D%22%23b8975a77%22%20stroke-width%3D%22.8%22%2F%3E%3Cpath%20d%3D%22M124.5%208.5H136.5%22%20stroke%3D%22%23b8975a77%22%20stroke-width%3D%221%22%2F%3E%3Cpath%20d%3D%22M75%2015V4L78%201H108L111%204V15%22%20fill%3D%22%230c111d%22%20stroke%3D%22%23b8975a77%22%20stroke-width%3D%22.8%22%2F%3E%3Cpath%20d%3D%22M87%208.5H99%22%20stroke%3D%22%23b8975a77%22%20stroke-width%3D%221%22%2F%3E%3Cpath%20d%3D%22M37.5%2015V4L40.5%201H70.5L73.5%204V15%22%20fill%3D%22%230c111d%22%20stroke%3D%22%23b8975a77%22%20stroke-width%3D%22.8%22%2F%3E%3Cpath%20d%3D%22M49.5%208.5H61.5%22%20stroke%3D%22%23b8975a77%22%20stroke-width%3D%221%22%2F%3E%3Cpath%20d%3D%22M0.5%2015V4L3.5%201H33.5L36.5%204V15%22%20fill%3D%22%23c9a76833%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.8%22%2F%3E%3Cpath%20d%3D%22M13.5%208.5%2018.5%205.5%2023.5%208.5%2018.5%2011.5Z%22%20fill%3D%22%23d9b878%22%2F%3E%3C%2Fsvg%3E");
+    --crest:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2044%2012%22%3E%3Cpath%20d%3D%22M0%206H14M30%206H44%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.7%22%20opacity%3D%22.8%22%2F%3E%3Cpath%20d%3D%22M14%206Q18%202.6%2022%201%2026%202.6%2030%206%2026%209.4%2022%2011%2018%209.4%2014%206Z%22%20fill%3D%22%230b0f19%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.8%22%2F%3E%3Cpath%20d%3D%22M22%203.4%2024.6%206%2022%208.6%2019.4%206Z%22%20fill%3D%22%23d9b878%22%2F%3E%3Ccircle%20cx%3D%229%22%20cy%3D%226%22%20r%3D%221%22%20fill%3D%22%23d9b878%22%2F%3E%3Ccircle%20cx%3D%2235%22%20cy%3D%226%22%20r%3D%221%22%20fill%3D%22%23d9b878%22%2F%3E%3C%2Fsvg%3E");
+    --input-mark:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cpath%20d%3D%22M5%201%209%205%205%209%201%205Z%22%20fill%3D%22none%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.9%22%2F%3E%3Cpath%20d%3D%22M5%203.4%206.6%205%205%206.6%203.4%205Z%22%20fill%3D%22%23d9b878%22%2F%3E%3C%2Fsvg%3E");
+    }
+
+    /* 메신저 계열 슬라이더. */
+    :host([data-theme=imessage]) .chronicle{
+    --slider-cap:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-12%20-12%2024%2024%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Ccircle%20cx%3D%22-8.8%22%20cy%3D%227.4%22%20r%3D%221.7%22%20fill%3D%22%233a3a3c%22%2F%3E%3Ccircle%20cx%3D%22-10.8%22%20cy%3D%229.8%22%20r%3D%22.9%22%20fill%3D%22%233a3a3c%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%3Crect%20x%3D%22-9.6%22%20y%3D%22-6.4%22%20width%3D%2220%22%20height%3D%2213%22%20rx%3D%226.5%22%20fill%3D%22%233a3a3c%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%3Ccircle%20cx%3D%22-3.6%22%20cy%3D%22.1%22%20r%3D%221.5%22%20fill%3D%22%238e8e93%22%2F%3E%3Ccircle%20cx%3D%22.4%22%20cy%3D%22.1%22%20r%3D%221.5%22%20fill%3D%22%238e8e93%22%20opacity%3D%22.75%22%2F%3E%3Ccircle%20cx%3D%224.4%22%20cy%3D%22.1%22%20r%3D%221.5%22%20fill%3D%22%238e8e93%22%20opacity%3D%22.5%22%2F%3E%3C%2Fsvg%3E");--slider-grip:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-11%20-11%2022%2022%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cdefs%3E%3Cfilter%20id%3D%22s%22%20x%3D%22-1%22%20y%3D%22-1%22%20width%3D%223%22%20height%3D%223%22%3E%3CfeDropShadow%20dy%3D%22.9%22%20stdDeviation%3D%221%22%20flood-opacity%3D%220.5%22%2F%3E%3C%2Ffilter%3E%3C%2Fdefs%3E%3Ccircle%20r%3D%227.2%22%20fill%3D%22%23fff%22%20filter%3D%22url(%23s)%22%2F%3E%3Ccircle%20r%3D%227.2%22%20fill%3D%22none%22%20stroke%3D%22%230000000d%22%20stroke-width%3D%22.4%22%2F%3E%3C%2Fsvg%3E");--slider-marker:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%20-7%2014%2014%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Ccircle%20r%3D%223.4%22%20fill%3D%22%230a84ff%22%20stroke%3D%22%231b1c1e%22%20stroke-width%3D%221.2%22%2F%3E%3C%2Fsvg%3E");
+    --slider-rail:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%200%2014%20304%22%20preserveAspectRatio%3D%22none%22%3E%3Crect%20x%3D%22-2%22%20y%3D%220%22%20width%3D%224%22%20height%3D%22304%22%20rx%3D%222%22%20fill%3D%22%233a3a3c%22%2F%3E%3C%2Fsvg%3E");--slider-rail-size:14px 100%;--slider-rail-repeat:no-repeat;
+    --slider-progress:#0a84ff;--slider-progress-width:4px;--slider-accent:#4aa6ff;--slider-edge:#8e8e93;}
+    :host([data-theme=imessage]) .chronicle-position{font-family:-apple-system,"SF Pro Text","Malgun Gothic",sans-serif}
+    :host([data-theme=imessage]) .chronicle-position strong{font-weight:600}
+    :host([data-scene-mode=light][data-theme=imessage]) .chronicle{
+    --slider-cap:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-12%20-12%2024%2024%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Ccircle%20cx%3D%22-8.8%22%20cy%3D%227.4%22%20r%3D%221.7%22%20fill%3D%22%23e9e9eb%22%2F%3E%3Ccircle%20cx%3D%22-10.8%22%20cy%3D%229.8%22%20r%3D%22.9%22%20fill%3D%22%23e9e9eb%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%3Crect%20x%3D%22-9.6%22%20y%3D%22-6.4%22%20width%3D%2220%22%20height%3D%2213%22%20rx%3D%226.5%22%20fill%3D%22%23e9e9eb%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%3Ccircle%20cx%3D%22-3.6%22%20cy%3D%22.1%22%20r%3D%221.5%22%20fill%3D%22%238e8e93%22%2F%3E%3Ccircle%20cx%3D%22.4%22%20cy%3D%22.1%22%20r%3D%221.5%22%20fill%3D%22%238e8e93%22%20opacity%3D%22.75%22%2F%3E%3Ccircle%20cx%3D%224.4%22%20cy%3D%22.1%22%20r%3D%221.5%22%20fill%3D%22%238e8e93%22%20opacity%3D%22.5%22%2F%3E%3C%2Fsvg%3E");--slider-grip:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-11%20-11%2022%2022%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cdefs%3E%3Cfilter%20id%3D%22s%22%20x%3D%22-1%22%20y%3D%22-1%22%20width%3D%223%22%20height%3D%223%22%3E%3CfeDropShadow%20dy%3D%22.9%22%20stdDeviation%3D%221%22%20flood-opacity%3D%220.22%22%2F%3E%3C%2Ffilter%3E%3C%2Fdefs%3E%3Ccircle%20r%3D%227.2%22%20fill%3D%22%23fff%22%20filter%3D%22url(%23s)%22%2F%3E%3Ccircle%20r%3D%227.2%22%20fill%3D%22none%22%20stroke%3D%22%230000000d%22%20stroke-width%3D%22.4%22%2F%3E%3C%2Fsvg%3E");--slider-marker:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%20-7%2014%2014%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Ccircle%20r%3D%223.4%22%20fill%3D%22%230a84ff%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%221.2%22%2F%3E%3C%2Fsvg%3E");
+    --slider-rail:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%200%2014%20304%22%20preserveAspectRatio%3D%22none%22%3E%3Crect%20x%3D%22-2%22%20y%3D%220%22%20width%3D%224%22%20height%3D%22304%22%20rx%3D%222%22%20fill%3D%22%23e5e5ea%22%2F%3E%3C%2Fsvg%3E");--slider-rail-size:14px 100%;--slider-rail-repeat:no-repeat;
+    --slider-progress:#0a84ff;--slider-progress-width:4px;--slider-accent:#0a7cff;--slider-edge:#8e8e93;}
+    :host([data-theme=kakao]) .chronicle{
+    --slider-cap:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-12%20-12%2024%2024%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Crect%20x%3D%22-10%22%20y%3D%22-10%22%20width%3D%2220%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%23fee500%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M0-6.2C4.6-6.2%207.6-3.6%207.6-.4S4.6%205.2%200%205.2C-.7%205.2-1.4%205.1-2%205L-5.2%207.2-4.4%203.9C-6.4%202.9-7.6%201.4-7.6-.4-7.6-3.6-4.6-6.2%200-6.2Z%22%20fill%3D%22%233c1e1e%22%2F%3E%3C%2Fsvg%3E");--slider-grip:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-11%20-11%2022%2022%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cpath%20d%3D%22M6.6-4.4H-4.6Q-6.6-4.4-6.6-2.4V2.4Q-6.6%204.4-4.6%204.4H4.6Q6.6%204.4%206.6%202.4Z%22%20fill%3D%22%23fee500%22%20stroke%3D%22%2300000066%22%20stroke-width%3D%22.5%22%2F%3E%3Cpath%20d%3D%22M6.6-4.4%209-4.8%206.6-1.6Z%22%20fill%3D%22%23fee500%22%2F%3E%3C%2Fsvg%3E");--slider-marker:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%20-7%2014%2014%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Crect%20x%3D%22-5.6%22%20y%3D%22-2.3%22%20width%3D%2211.2%22%20height%3D%224.6%22%20rx%3D%222.3%22%20fill%3D%22%23ffffff40%22%2F%3E%3Cpath%20d%3D%22M-3%200H3%22%20stroke%3D%22%23fff%22%20stroke-width%3D%22.9%22%20stroke-linecap%3D%22round%22%20opacity%3D%22.9%22%2F%3E%3C%2Fsvg%3E");
+    --slider-rail:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%200%2014%20304%22%20preserveAspectRatio%3D%22none%22%3E%3Crect%20x%3D%22-.6%22%20y%3D%220%22%20width%3D%221.2%22%20height%3D%22304%22%20fill%3D%22%238a7a5c%22%2F%3E%3C%2Fsvg%3E");--slider-rail-size:14px 100%;--slider-rail-repeat:no-repeat;
+    --slider-progress:#fee500;--slider-progress-width:2px;--slider-accent:#fee500;--slider-edge:#8a835f;}
+    :host([data-theme=kakao]) .chronicle-position{font-family:"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+    :host([data-theme=kakao]) .chronicle-position strong{font-weight:600}
+    :host([data-scene-mode=light][data-theme=kakao]) .chronicle{
+    --slider-cap:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-12%20-12%2024%2024%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Crect%20x%3D%22-10%22%20y%3D%22-10%22%20width%3D%2220%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%23fee500%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M0-6.2C4.6-6.2%207.6-3.6%207.6-.4S4.6%205.2%200%205.2C-.7%205.2-1.4%205.1-2%205L-5.2%207.2-4.4%203.9C-6.4%202.9-7.6%201.4-7.6-.4-7.6-3.6-4.6-6.2%200-6.2Z%22%20fill%3D%22%233c1e1e%22%2F%3E%3C%2Fsvg%3E");--slider-grip:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-11%20-11%2022%2022%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cpath%20d%3D%22M6.6-4.4H-4.6Q-6.6-4.4-6.6-2.4V2.4Q-6.6%204.4-4.6%204.4H4.6Q6.6%204.4%206.6%202.4Z%22%20fill%3D%22%23fee500%22%20stroke%3D%22%23d9c200%22%20stroke-width%3D%22.5%22%2F%3E%3Cpath%20d%3D%22M6.6-4.4%209-4.8%206.6-1.6Z%22%20fill%3D%22%23fee500%22%2F%3E%3C%2Fsvg%3E");--slider-marker:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%20-7%2014%2014%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Crect%20x%3D%22-5.6%22%20y%3D%22-2.3%22%20width%3D%2211.2%22%20height%3D%224.6%22%20rx%3D%222.3%22%20fill%3D%22%2300000033%22%2F%3E%3Cpath%20d%3D%22M-3%200H3%22%20stroke%3D%22%23fff%22%20stroke-width%3D%22.9%22%20stroke-linecap%3D%22round%22%20opacity%3D%22.9%22%2F%3E%3C%2Fsvg%3E");
+    --slider-rail:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%200%2014%20304%22%20preserveAspectRatio%3D%22none%22%3E%3Crect%20x%3D%22-.6%22%20y%3D%220%22%20width%3D%221.2%22%20height%3D%22304%22%20fill%3D%22%233c1e1e55%22%2F%3E%3C%2Fsvg%3E");--slider-rail-size:14px 100%;--slider-rail-repeat:no-repeat;
+    --slider-progress:#fee500;--slider-progress-width:2px;--slider-accent:#7a6500;--slider-edge:#9a9172;}
+    :host([data-theme=discord]) .chronicle{
+    --slider-cap:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-12%20-12%2024%2024%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Ccircle%20r%3D%2210.8%22%20fill%3D%22none%22%20stroke%3D%22%2323a55a40%22%20stroke-width%3D%221.2%22%2F%3E%3Ccircle%20r%3D%229.4%22%20fill%3D%22none%22%20stroke%3D%22%2323a55a%22%20stroke-width%3D%221.5%22%2F%3E%3Ccircle%20r%3D%227.6%22%20fill%3D%22%235865f2%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M-4%201.4V0A4%204%200%200%201%204%200V1.4%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Crect%20x%3D%22-4.9%22%20y%3D%22.6%22%20width%3D%222.2%22%20height%3D%223.6%22%20rx%3D%22.9%22%20fill%3D%22%23fff%22%2F%3E%3Crect%20x%3D%222.7%22%20y%3D%22.6%22%20width%3D%222.2%22%20height%3D%223.6%22%20rx%3D%22.9%22%20fill%3D%22%23fff%22%2F%3E%3C%2Fsvg%3E");--slider-grip:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-11%20-11%2022%2022%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22f%22%20x1%3D%220%22%20y1%3D%22-4%22%20x2%3D%220%22%20y2%3D%224%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23f6f7f9%22%2F%3E%3Cstop%20offset%3D%22.5%22%20stop-color%3D%22%23b9bdc4%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23e3e5e8%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Crect%20x%3D%22-7%22%20y%3D%22-4%22%20width%3D%2214%22%20height%3D%228%22%20rx%3D%221.4%22%20fill%3D%22url(%23f)%22%20stroke%3D%22%231e1f22%22%20stroke-width%3D%22.6%22%2F%3E%3Cpath%20d%3D%22M-5.4-2H5.4M-5.4%202H5.4%22%20stroke%3D%22%2380848e%22%20stroke-width%3D%22.4%22%2F%3E%3Cpath%20d%3D%22M-6.2%200H6.2%22%20stroke%3D%22%2323a55a%22%20stroke-width%3D%22.9%22%2F%3E%3C%2Fsvg%3E");--slider-marker:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%20-7%2014%2014%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Crect%20x%3D%22-4.2%22%20y%3D%22-2.4%22%20width%3D%228.4%22%20height%3D%224.8%22%20rx%3D%221.2%22%20fill%3D%22%23f0b232%22%20opacity%3D%22.28%22%2F%3E%3Crect%20x%3D%22-3%22%20y%3D%22-1.4%22%20width%3D%226%22%20height%3D%222.8%22%20rx%3D%22.7%22%20fill%3D%22%23f0b232%22%20stroke%3D%22%231e1f22%22%20stroke-width%3D%22.5%22%2F%3E%3C%2Fsvg%3E");
+    --slider-rail:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%200%2014%2012%22%20preserveAspectRatio%3D%22none%22%3E%3Crect%20x%3D%22-1.7%22%20y%3D%220%22%20width%3D%223.4%22%20height%3D%2212%22%20fill%3D%22%23111214%22%2F%3E%3Cpath%20d%3D%22M-1.7%200V12M1.7%200V12%22%20stroke%3D%22%233f4147%22%20stroke-width%3D%22.45%22%2F%3E%3Cpath%20d%3D%22M-5.2%206H-3.2M3.2%206H5.2%22%20stroke%3D%22%234e5058%22%20stroke-width%3D%22.55%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E");--slider-rail-size:14px 12px;--slider-rail-repeat:repeat-y;
+    --slider-progress:linear-gradient(#57f287,#23a55a);--slider-progress-width:1.6px;--slider-accent:#57d38c;--slider-edge:#80848e;}
+    :host([data-theme=discord]) .chronicle-position{font-family:"gg sans","Noto Sans KR","Malgun Gothic",sans-serif}
+    :host([data-theme=discord]) .chronicle-position strong{font-weight:600}
+    :host([data-scene-mode=light][data-theme=discord]) .chronicle{
+    --slider-cap:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-12%20-12%2024%2024%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Ccircle%20r%3D%2210.8%22%20fill%3D%22none%22%20stroke%3D%22%2323a55a40%22%20stroke-width%3D%221.2%22%2F%3E%3Ccircle%20r%3D%229.4%22%20fill%3D%22none%22%20stroke%3D%22%2323a55a%22%20stroke-width%3D%221.5%22%2F%3E%3Ccircle%20r%3D%227.6%22%20fill%3D%22%235865f2%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M-4%201.4V0A4%204%200%200%201%204%200V1.4%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Crect%20x%3D%22-4.9%22%20y%3D%22.6%22%20width%3D%222.2%22%20height%3D%223.6%22%20rx%3D%22.9%22%20fill%3D%22%23fff%22%2F%3E%3Crect%20x%3D%222.7%22%20y%3D%22.6%22%20width%3D%222.2%22%20height%3D%223.6%22%20rx%3D%22.9%22%20fill%3D%22%23fff%22%2F%3E%3C%2Fsvg%3E");--slider-grip:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-11%20-11%2022%2022%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22f%22%20x1%3D%220%22%20y1%3D%22-4%22%20x2%3D%220%22%20y2%3D%224%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23f6f7f9%22%2F%3E%3Cstop%20offset%3D%22.5%22%20stop-color%3D%22%23b9bdc4%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23e3e5e8%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Crect%20x%3D%22-7%22%20y%3D%22-4%22%20width%3D%2214%22%20height%3D%228%22%20rx%3D%221.4%22%20fill%3D%22url(%23f)%22%20stroke%3D%22%2380848e%22%20stroke-width%3D%22.6%22%2F%3E%3Cpath%20d%3D%22M-5.4-2H5.4M-5.4%202H5.4%22%20stroke%3D%22%2380848e%22%20stroke-width%3D%22.4%22%2F%3E%3Cpath%20d%3D%22M-6.2%200H6.2%22%20stroke%3D%22%2323a55a%22%20stroke-width%3D%22.9%22%2F%3E%3C%2Fsvg%3E");--slider-marker:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%20-7%2014%2014%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Crect%20x%3D%22-4.2%22%20y%3D%22-2.4%22%20width%3D%228.4%22%20height%3D%224.8%22%20rx%3D%221.2%22%20fill%3D%22%23f0b232%22%20opacity%3D%22.28%22%2F%3E%3Crect%20x%3D%22-3%22%20y%3D%22-1.4%22%20width%3D%226%22%20height%3D%222.8%22%20rx%3D%22.7%22%20fill%3D%22%23f0b232%22%20stroke%3D%22%23fff%22%20stroke-width%3D%22.5%22%2F%3E%3C%2Fsvg%3E");
+    --slider-rail:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%200%2014%2012%22%20preserveAspectRatio%3D%22none%22%3E%3Crect%20x%3D%22-1.7%22%20y%3D%220%22%20width%3D%223.4%22%20height%3D%2212%22%20fill%3D%22%23d4d7dc%22%2F%3E%3Cpath%20d%3D%22M-1.7%200V12M1.7%200V12%22%20stroke%3D%22%23b5b9bf%22%20stroke-width%3D%22.45%22%2F%3E%3Cpath%20d%3D%22M-5.2%206H-3.2M3.2%206H5.2%22%20stroke%3D%22%23a6abb3%22%20stroke-width%3D%22.55%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E");--slider-rail-size:14px 12px;--slider-rail-repeat:repeat-y;
+    --slider-progress:linear-gradient(#57f287,#23a55a);--slider-progress-width:1.6px;--slider-accent:#1a8048;--slider-edge:#80848e;}
+    :host([data-theme=gamechat]) .chronicle{
+    --slider-cap:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-12%20-12%2024%2024%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cpath%20d%3D%22M-12-2H-6.4M6.4-2H12%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.7%22%2F%3E%3Ccircle%20cx%3D%22-9.4%22%20cy%3D%22-2%22%20r%3D%221%22%20fill%3D%22%23d9b878%22%2F%3E%3Ccircle%20cx%3D%229.4%22%20cy%3D%22-2%22%20r%3D%221%22%20fill%3D%22%23d9b878%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M0%204.4V12%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.8%22%20opacity%3D%220.65%22%2F%3E%3Cpath%20d%3D%22M0%206.6%201.3%208.2%200%209.8-1.3%208.2Z%22%20fill%3D%22%23d9b878%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M-6.4-2Q-3.4-6.2%200-8.6%203.4-6.2%206.4-2%203.4%202.2%200%204.6-3.4%202.2-6.4-2Z%22%20fill%3D%22%230b0f19%22%20stroke%3D%22%23d9b878%22%20stroke-width%3D%22.9%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M0-5.4%203.4-2%200%201.4-3.4-2Z%22%20fill%3D%22%23d9b878%22%2F%3E%3Cpath%20d%3D%22M0-5.4%203.4-2H-3.4Z%22%20fill%3D%22%23ffffff%22%20opacity%3D%22.18%22%2F%3E%3C%2Fsvg%3E");--slider-grip:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-11%20-11%2022%2022%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22g%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23fff3cf%22%20stop-opacity%3D%220.9%22%2F%3E%3Cstop%20offset%3D%22.45%22%20stop-color%3D%22%23d9b878%22%20stop-opacity%3D%220.45%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23d9b878%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%0A%20%20%20%20%20%20%20%20%3Ccircle%20r%3D%226.6%22%20fill%3D%22url(%23g)%22%3E%3C%2Fcircle%3E%0A%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M-8%200Q0-1%208%200%200%201-8%200Z%22%20fill%3D%22%23fff3cf%22%2F%3E%3Cpath%20d%3D%22M0-5Q.8%200%200%205-.8%200%200-5Z%22%20fill%3D%22%23fff3cf%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Ccircle%20r%3D%221.4%22%20fill%3D%22%23fff%22%20stroke%3D%22none%22%20stroke-width%3D%22.4%22%2F%3E%3C%2Fsvg%3E");--slider-marker:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%20-7%2014%2014%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cpath%20d%3D%22M0-2.6%202.6%200%200%202.6-2.6%200Z%22%20fill%3D%22none%22%20stroke%3D%22%23b8975a%22%20stroke-width%3D%22.9%22%2F%3E%3C%2Fsvg%3E");
+    --slider-rail:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%200%2014%20304%22%20preserveAspectRatio%3D%22none%22%3E%3Crect%20x%3D%22-.5%22%20y%3D%220%22%20width%3D%221%22%20height%3D%22304%22%20fill%3D%22%23d9b878%22%20opacity%3D%220.4%22%2F%3E%3C%2Fsvg%3E");--slider-rail-size:14px 100%;--slider-rail-repeat:no-repeat;
+    --slider-progress:#d9b878;--slider-progress-width:1.4px;--slider-accent:#d9b878;--slider-edge:#8a7448;}
+    :host([data-theme=gamechat]) .chronicle-position{font-family:Georgia,"Batang",serif}
+    :host([data-scene-mode=light][data-theme=gamechat]) .chronicle{
+    --slider-cap:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-12%20-12%2024%2024%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cpath%20d%3D%22M-12-2H-6.4M6.4-2H12%22%20stroke%3D%22%23a8843f%22%20stroke-width%3D%22.7%22%2F%3E%3Ccircle%20cx%3D%22-9.4%22%20cy%3D%22-2%22%20r%3D%221%22%20fill%3D%22%23a8843f%22%2F%3E%3Ccircle%20cx%3D%229.4%22%20cy%3D%22-2%22%20r%3D%221%22%20fill%3D%22%23a8843f%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M0%204.4V12%22%20stroke%3D%22%23a8843f%22%20stroke-width%3D%22.8%22%20opacity%3D%220.7%22%2F%3E%3Cpath%20d%3D%22M0%206.6%201.3%208.2%200%209.8-1.3%208.2Z%22%20fill%3D%22%23a8843f%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M-6.4-2Q-3.4-6.2%200-8.6%203.4-6.2%206.4-2%203.4%202.2%200%204.6-3.4%202.2-6.4-2Z%22%20fill%3D%22%230b0f19%22%20stroke%3D%22%23a8843f%22%20stroke-width%3D%22.9%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M0-5.4%203.4-2%200%201.4-3.4-2Z%22%20fill%3D%22%23a8843f%22%2F%3E%3Cpath%20d%3D%22M0-5.4%203.4-2H-3.4Z%22%20fill%3D%22%23ffffff%22%20opacity%3D%22.18%22%2F%3E%3C%2Fsvg%3E");--slider-grip:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-11%20-11%2022%2022%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22g%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23a8843f%22%20stop-opacity%3D%220.55%22%2F%3E%3Cstop%20offset%3D%22.45%22%20stop-color%3D%22%23a8843f%22%20stop-opacity%3D%220.25%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23a8843f%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%0A%20%20%20%20%20%20%20%20%3Ccircle%20r%3D%226.6%22%20fill%3D%22url(%23g)%22%3E%3C%2Fcircle%3E%0A%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M-8%200Q0-1%208%200%200%201-8%200Z%22%20fill%3D%22%23a8843f%22%2F%3E%3Cpath%20d%3D%22M0-5Q.8%200%200%205-.8%200%200-5Z%22%20fill%3D%22%23a8843f%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Ccircle%20r%3D%221.4%22%20fill%3D%22%23fff%22%20stroke%3D%22%23a8843f%22%20stroke-width%3D%22.4%22%2F%3E%3C%2Fsvg%3E");--slider-marker:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%20-7%2014%2014%22%20preserveAspectRatio%3D%22xMidYMid%20meet%22%3E%3Cpath%20d%3D%22M0-2.6%202.6%200%200%202.6-2.6%200Z%22%20fill%3D%22none%22%20stroke%3D%22%238a6a33%22%20stroke-width%3D%22.9%22%2F%3E%3C%2Fsvg%3E");
+    --slider-rail:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22-7%200%2014%20304%22%20preserveAspectRatio%3D%22none%22%3E%3Crect%20x%3D%22-.5%22%20y%3D%220%22%20width%3D%221%22%20height%3D%22304%22%20fill%3D%22%23a8843f%22%20opacity%3D%220.45%22%2F%3E%3C%2Fsvg%3E");--slider-rail-size:14px 100%;--slider-rail-repeat:no-repeat;
+    --slider-progress:#a8843f;--slider-progress-width:1.4px;--slider-accent:#a8843f;--slider-edge:#8a7448;}
   `;
   const pageCSS = String.raw`
     /* 크랙 원본 DOM에 적용하는 몰입 표시 제어. 설정창·대사 스타일은 Shadow DOM 전용 CSS에 둔다. */
@@ -4252,14 +4703,11 @@
     themes.forEach(([id, label, symbol]) => {
       const button = make('button', 'theme-choice');
       button.dataset.theme = id;
-      button.append(make('span', 'theme-art ' + id, symbol), make('span', '', label));
-      button.addEventListener('click', () => {
-        draft.theme = id;
-        renderThemeButtons();
-        updatePreview();
-      });
+      button.append(make('span', 'theme-art ' + id, symbol), make('span', 'theme-label', label), make('span', 'theme-uses'));
+      button.addEventListener('click', () => openThemePopover(button));
       $('theme-picker').append(button);
     });
+    $('pattern-manager-close').addEventListener('click', closePatternManager);
     $('theme-font-size').addEventListener('input', () => {
       if (!draft) return;
       draft.fontSize = Number($('theme-font-size').value);
@@ -4280,7 +4728,7 @@
     $('auto-pronunciation').addEventListener('change', () => {
       if (!draft) return;
       draft.autoPronunciation = $('auto-pronunciation').checked;
-      if (draft.autoPronunciation && (pronunciationError || pronunciationStatus.jmdict.startsWith('보조 사전 로드 실패'))) stopPronunciationWorker();
+      if (draft.autoPronunciation && (pronunciationError || pronunciationStatus.jmdict.startsWith('로드 실패'))) stopPronunciationWorker();
       syncPronunciationWorker();
       updatePreview();
     });
@@ -4370,7 +4818,7 @@
       'auto-grow': 'autoGrow',
       'show-slider': 'showSlider'
     })) $(id).checked = draft[key];
-    $('sample-input').value = patternSample(linkedPattern(draft)) ?? presets[0].sample;
+    $('sample-input').value = storySample();
     pendingDelete = null;
     pendingFontDelete = null;
     $('auto-pronunciation').checked = draft.autoPronunciation;
@@ -4382,7 +4830,6 @@
     $('settings-scrim').hidden = false;
     setPreviewMode(sceneMode());
     selectTab(activeTab);
-    renderPatternButtons();
     renderThemeButtons();
     renderFonts();
     renderSpeakers();
@@ -4398,6 +4845,8 @@
     previewRevision += 1;
     $('settings-scrim').hidden = true;
     $('bookmark-browser').hidden = true;
+    closeThemePopover();
+    closePatternManager();
     closePatternEditor();
     closeFontEditor();
     draft = null;
@@ -4425,9 +4874,9 @@
       const images = new Map(draftPortraits);
       const nextAlwaysOn = $('always-on').checked;
       if (JSON.stringify(next) !== JSON.stringify(settings)) {
-        const pattern = linkedPattern(next);
-        if (pattern?.template) {
-          const result = await findMatches($('sample-input').value, pattern);
+        for (const dialogue of storyDialogues(next)) {
+          if (!dialogue.pattern.template) continue;
+          const result = await findMatches($('sample-input').value, { template: dialogue.code ?? dialogue.pattern.template });
           if (result.error) throw new Error(result.error);
         }
         await book.save(next, CONFIG_PATH);
@@ -4506,13 +4955,13 @@
 
     function init() {
       if (!analyzerReady) analyzerReady = (async () => {
-        status('kuromoji', '기본 사전 불러오는 중…');
+        status('kuromoji', '불러오는 중…');
         importScripts('https://cdn.jsdelivr.net/npm/kuroshiro-analyzer-kuromoji@1.1.0/dist/kuroshiro-analyzer-kuromoji.min.js');
         const exported = self.KuromojiAnalyzer;
         const Analyzer = typeof exported === 'function' ? exported : exported.default;
         const analyzer = new Analyzer({ dictPath: 'https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/dict/' });
         await analyzer.init();
-        status('kuromoji', '기본 사전 준비됨');
+        status('kuromoji', '준비됨');
         return analyzer;
       })();
       return analyzerReady;
@@ -4528,14 +4977,14 @@
 
     function supplemental() {
       if (!supplementalReady) supplementalReady = (async () => {
-        status('jmdict', '보조 사전 릴리스 확인 중…');
+        status('jmdict', '릴리스 확인 중…');
         const metadata = JSON.parse(new TextDecoder().decode(await download('https://api.github.com/repos/Doublevil/JmdictFurigana/releases/latest')));
         const asset = metadata.assets?.find(item => item.name === 'JmdictFurigana.json.gz')
           || metadata.assets?.find(item => item.name === 'JmdictFurigana.json');
         if (!asset) throw new Error('보조 사전 파일을 찾지 못했습니다.');
-        status('jmdict', '보조 사전 다운로드 중…');
+        status('jmdict', '다운로드 중…');
         const bytes = await download(asset.browser_download_url);
-        status('jmdict', '보조 사전 압축 해제·색인 생성 중…');
+        status('jmdict', '색인 생성 중…');
         const stream = new Blob([bytes]).stream();
         const json = await new Response(asset.name.endsWith('.gz') ? stream.pipeThrough(new DecompressionStream('gzip')) : stream).json();
         const entries = new Map();
@@ -4543,10 +4992,10 @@
           if (typeof item.text !== 'string' || !isHan(item.text) || item.text.length > 20 || !validReading(item.reading)) continue;
           if (!entries.has(item.text)) entries.set(item.text, hira(item.reading));
         }
-        status('jmdict', '보조 사전 준비됨');
+        status('jmdict', '준비됨');
         return entries;
       })().catch(error => {
-        status('jmdict', '보조 사전 로드 실패: ' + error.message);
+        status('jmdict', '로드 실패: ' + error.message);
         return null;
       });
       return supplementalReady;
@@ -4645,10 +5094,10 @@
     // 사전의 문맥별 보통화 병음을 한글로 옮긴다.
     function mandarinReadings(text) {
       if (!chineseReady) {
-        status('pinyin', '보통화 사전 불러오는 중…');
+        status('pinyin', '불러오는 중…');
         importScripts('https://cdn.jsdelivr.net/npm/pinyin-pro@3.28.2/dist/index.js');
         chineseReady = true;
-        status('pinyin', '보통화 사전 준비됨');
+        status('pinyin', '준비됨');
       }
       return self.pinyinPro.pinyin(text, { type: 'all', toneType: 'none', traditional: true }).map(item => {
         if (!item.isZh) return /\p{Script=Han}/u.test(item.origin) ? '〔미확인:' + item.origin + '〕' : item.origin;
@@ -4668,10 +5117,10 @@
     const cantoneseCodas = { m: 16, n: 4, ng: 21, p: 17, t: 19, k: 1 };
     function cantoneseReadings(text) {
       if (!cantoneseReady) {
-        status('jyutping', '광둥어 사전 불러오는 중…');
+        status('jyutping', '불러오는 중…');
         importScripts('https://cdn.jsdelivr.net/npm/to-jyutping@3.1.1/dist/index.js');
         cantoneseReady = true;
-        status('jyutping', '광둥어 사전 준비됨');
+        status('jyutping', '준비됨');
       }
       return self.ToJyutping.getJyutpingList(text).map(([origin, jyutping]) => {
         if (!jyutping) return /\p{Script=Han}/u.test(origin) ? '〔미확인:' + origin + '〕' : origin;
@@ -4709,10 +5158,10 @@
     let latinReady;
     function latinDetector() {
       latinReady ||= (async () => {
-        status('eld', '언어 감지 모델 불러오는 중…');
+        status('eld', '불러오는 중…');
         const { eld } = await import('https://cdn.jsdelivr.net/npm/eld@2.1.1/src/entries/static.large.js/+esm');
         eld.setLanguageSubset(['en', 'de', 'ro']);
-        status('eld', '언어 감지 모델 준비됨');
+        status('eld', '준비됨');
         return eld;
       })();
       return latinReady;
@@ -4722,7 +5171,7 @@
     let hangulizeReady;
     function hangulizer() {
       hangulizeReady ||= (async () => {
-        status('hangulize', '한글라이즈 불러오는 중…');
+        status('hangulize', '불러오는 중…');
         importScripts('https://cdn.jsdelivr.net/gh/hangulize/hangulize@b951421/web/public/wasm_exec.js');
         const response = await fetch('https://cdn.jsdelivr.net/gh/hamster4762/crack-commandline-book@main/scripts/hangulize/hangulize.wasm');
         if (!response.ok) throw new Error('한글라이즈 다운로드 실패: HTTP ' + response.status);
@@ -4731,7 +5180,7 @@
         go.run(instance);
         // 불가리아어 규칙은 키릴 문자를 직접 다룬다. 라틴 문자를 키릴로 바꾸는 전처리는 키릴 구간만 넘기므로 필요 없다.
         self.hangulize.useTranslit('cyrillic[bg]', async word => word);
-        status('hangulize', '한글라이즈 준비됨');
+        status('hangulize', '준비됨');
         return self.hangulize;
       })();
       return hangulizeReady;
@@ -4740,9 +5189,9 @@
     let englishReady;
     function englishTransliterator() {
       englishReady ||= (async () => {
-        status('english', '영어 발음 사전 불러오는 중…');
+        status('english', '불러오는 중…');
         const { transliterate } = await import('https://cdn.jsdelivr.net/npm/transliterate-any-to-any@1.4.64/+esm');
-        status('english', '영어 발음 사전 준비됨');
+        status('english', '준비됨');
         return transliterate;
       })();
       return englishReady;
@@ -4827,10 +5276,10 @@
 
   let pronunciationWorker = null, pronunciationSequence = 0, pronunciationError = '';
   const pronunciationJobs = new Map(), pronunciationCache = new Map(), pronunciationDownloads = new Set();
-  const pronunciationIdle = {
-    kuromoji: '기본 사전 미로드', jmdict: '보조 사전 미로드 · 미등록 한자어가 있을 때 로드', pinyin: '보통화 사전 미로드', jyutping: '광둥어 사전 미로드',
-    eld: '언어 감지 모델 미로드', hangulize: '한글라이즈(독일어·루마니아어·불가리아어) 미로드', english: '영어 발음 사전 미로드'
-  };
+  // 사전마다 이름과 상태(미로드·불러오는 중·준비됨·로드 실패)를 따로 표시한다.
+  const pronunciationIdle = { kuromoji: '미로드', jmdict: '필요할 때 로드', pinyin: '미로드', jyutping: '미로드', eld: '미로드', hangulize: '미로드', english: '미로드' };
+  const pronunciationNames = { kuromoji: '일본어 기본', jmdict: '일본어 보조', pinyin: '보통화', jyutping: '광둥어', eld: '언어 감지', hangulize: '한글라이즈', english: '영어' };
+  const pronunciationDictionaries = { auto: Object.keys(pronunciationNames), ja: ['kuromoji', 'jmdict'], zh: ['pinyin'], yue: ['jyutping'], en: ['english'] };
   const pronunciationStatus = { ...pronunciationIdle };
 
   function renderPronunciationStatus() {
@@ -4841,15 +5290,21 @@
       button.disabled = !config.autoPronunciation || config.pronunciationLanguage !== 'auto';
       button.setAttribute('aria-pressed', String(button.dataset.englishMode === config.englishPronunciation));
     });
-    $('pronunciation-status').textContent = config.autoPronunciation
-      ? pronunciationError || ({
-        auto: ['감지된 언어의 사전만 로드', '일본어 ' + pronunciationStatus.kuromoji, '일본어 ' + pronunciationStatus.jmdict, pronunciationStatus.pinyin, pronunciationStatus.jyutping, pronunciationStatus.eld, pronunciationStatus.hangulize, pronunciationStatus.english],
-        ja: [pronunciationStatus.kuromoji, pronunciationStatus.jmdict],
-        zh: [pronunciationStatus.pinyin],
-        yue: [pronunciationStatus.jyutping],
-        en: [pronunciationStatus.english]
-      }[config.pronunciationLanguage] || [pronunciationStatus.hangulize]).join('\n')
-      : '자동 발음 꺼짐' + (settings.autoPronunciation && draft ? ' · 저장 전까지 채팅에는 기존 설정 적용' : ' · 사전 미로드');
+    const list = $('pronunciation-status');
+    if (!config.autoPronunciation || pronunciationError) {
+      const message = pronunciationError && config.autoPronunciation ? pronunciationError
+        : '자동 발음 꺼짐' + (settings.autoPronunciation && draft ? ' · 저장 전까지 채팅에는 기존 설정 적용' : '');
+      const item = make('span', 'dictionary', message);
+      item.dataset.state = pronunciationError && config.autoPronunciation ? 'error' : 'idle';
+      list.replaceChildren(item);
+      return;
+    }
+    list.replaceChildren(...(pronunciationDictionaries[config.pronunciationLanguage] || ['hangulize']).map(key => {
+      const state = pronunciationStatus[key], item = make('span', 'dictionary');
+      item.dataset.state = state === '준비됨' ? 'ready' : state.startsWith('로드 실패') ? 'error' : state.endsWith('중…') ? 'loading' : 'idle';
+      item.append(make('b', '', pronunciationNames[key]), make('span', '', state));
+      return item;
+    }));
   }
 
   function stopPronunciationWorker(error = '') {
@@ -5049,6 +5504,54 @@
     });
   }
 
+  // 작품에 연결된 패턴을 모두 적용한다. 일반 구간은 일반 형식, 코드 블록은 ``` 로 감싼 형식만 쓴다.
+  // 겹치면 더 긴 구간, 채워진 항목이 많은 쪽, 패턴 순서대로 하나만 남긴다.
+  async function matchDialogues(text, dialogues, code) {
+    const found = [];
+    for (const [index, dialogue] of dialogues.entries()) {
+      if ((dialogue.code !== null) !== code) continue;
+      const result = await findMatches(text, code ? { template: dialogue.code } : dialogue.pattern);
+      if (result.error) return { items: [], error: result.error };
+      for (const match of result.matches) found.push({ ...match, index, theme: dialogue.theme });
+    }
+    found.sort((a, b) => b.end - b.start - (a.end - a.start) || Object.keys(b.fields).length - Object.keys(a.fields).length || a.index - b.index);
+    const items = [];
+    for (const match of found) if (items.every(other => match.end <= other.start || match.start >= other.end)) items.push(match);
+    items.sort((a, b) => a.start - b.start);
+    // 코드 블록에서 형식에 맞지 않는 줄은 지우지 않고 첫 대사의 테마로 안내 줄을 만든다.
+    if (code && items.length) {
+      const theme = items[0].theme;
+      for (const line of text.matchAll(/[^\n]+/g)) {
+        const start = line.index, end = start + line[0].length;
+        if (line[0].trim() && items.every(item => end <= item.start || start >= item.end)) items.push({ start, end, theme, note: line[0].trim() });
+      }
+      items.sort((a, b) => a.start - b.start);
+    }
+    linkRuns(text, items);
+    return { items };
+  }
+
+  // 공백만 사이에 둔 메신저 계열 대사를 한 묶음(run)으로, 묶음 안 같은 화자를 연속(group)으로 표시한다.
+  function linkRuns(text, items) {
+    const position = (index, length) => index === 0 ? 'first' : index === length - 1 ? 'last' : 'middle';
+    const speaker = item => item.fields?.name || item.fields?.translatedName || '';
+    for (let first = 0; first < items.length;) {
+      let last = first;
+      if (MESSENGER_THEMES.includes(items[first].theme)) {
+        while (last + 1 < items.length && items[last + 1].theme === items[first].theme && !text.slice(items[last].end, items[last + 1].start).trim()) last += 1;
+      }
+      const run = items.slice(first, last + 1);
+      if (run.length > 1) run.forEach((item, index) => { item.run = position(index, run.length); });
+      for (let start = 0; start < run.length;) {
+        let end = start;
+        while (speaker(run[start]) && end + 1 < run.length && speaker(run[end + 1]) === speaker(run[start])) end += 1;
+        if (end > start) for (let index = start; index <= end; index += 1) run[index].group = position(index - start, end - start + 1);
+        start = end + 1;
+      }
+      first = last + 1;
+    }
+  }
+
   // 크랙 화면의 밝기를 읽어 대사 테마 색상을 선택한다.
   function sceneMode() {
     for (let node = doc.querySelector('main'); node; node = node.parentElement) {
@@ -5068,34 +5571,34 @@
     updatePreview();
   }
 
-  // 기본 패턴, 저장한 대사 형식, 추가 버튼을 같은 크기로 표시한다.
+  // 대사 패턴 관리 창: 기본 패턴, 저장한 대사 형식, 추가 버튼. 패턴마다 연결 작품 수와 현재 작품에 사용 버튼을 둔다.
   let pendingDelete = null;
   let editingPatternId = null;
   function renderPatternButtons() {
     const list = $('preset-list');
-    const active = draft.patternLinks[storyId]?.patternId;
+    const used = (draft.themeLinks[storyId]?.dialogues || []).map(item => item.patternId);
     const linkedNames = new Map();
-    for (const link of Object.values(draft.patternLinks)) linkedNames.set(link.patternId, [...(linkedNames.get(link.patternId) || []), link.name]);
-    const choice = (title, hint, pressed, onSelect) => {
-      const button = make('button', 'preset-choice');
-      button.type = 'button';
-      button.setAttribute('aria-pressed', String(pressed));
-      button.append(make('strong', '', title), make('code', '', hint));
-      button.addEventListener('click', onSelect);
-      return button;
-    };
+    for (const link of Object.values(draft.themeLinks)) {
+      for (const { patternId } of link.dialogues) linkedNames.set(patternId, [...(linkedNames.get(patternId) || []), link.name]);
+    }
     const item = (id, title, hint, editable) => {
       const element = make('div', 'preset-item' + (editable ? ' is-editable' : ''));
-      const button = choice(title, hint, active === id, () => selectPattern(id));
-      button.title = hint;
+      const card = make('div', 'preset-choice');
+      card.append(make('strong', '', title), make('code', '', hint));
+      card.title = hint;
+      const use = make('button', 'button subtle preset-use', used.includes(id) ? '사용 중' : '현재 작품에 사용');
+      use.type = 'button';
+      use.disabled = used.includes(id) || used.length >= MAX_STORY_DIALOGUES;
+      use.addEventListener('click', () => usePattern(id));
       const tools = make('div', 'preset-tools');
       tools.append(linkCount(linkedNames.get(id) || []));
-      element.append(button, tools);
+      card.append(tools);
+      element.append(card, use);
       return { element, tools };
     };
     list.replaceChildren(...presets.map(preset => item(preset.id, preset.name, preset.hint, false).element));
     for (const pattern of draft.patterns) {
-      const { element, tools } = item(pattern.id, '직접 작성', pattern.template, true);
+      const { element, tools } = item(pattern.id, codeTemplate(pattern.template) === null ? '직접 작성' : '직접 작성 · 코드 블록', pattern.template, true);
       const remove = pendingDelete === pattern.id ? make('button', 'bookmark-icon delete-confirm', '삭제?') : bookmarkIcon('remove', '대사 형식 삭제', null);
       remove.type = 'button';
       if (pendingDelete === pattern.id) remove.setAttribute('aria-label', '한 번 더 누르면 삭제');
@@ -5109,11 +5612,28 @@
       list.append(element);
     }
     if (draft.patterns.length < MAX_CUSTOM_TEMPLATES) {
-      const add = choice('+ 대사 형식 추가', '직접 작성 (' + draft.patterns.length + '/' + MAX_CUSTOM_TEMPLATES + ')', false, () => openPatternEditor(null));
-      add.classList.add('preset-add');
-      add.removeAttribute('aria-pressed');
+      const add = make('button', 'preset-choice preset-add');
+      add.type = 'button';
+      add.append(make('strong', '', '+ 대사 형식 추가'), make('code', '', '직접 작성 (' + draft.patterns.length + '/' + MAX_CUSTOM_TEMPLATES + ')'));
+      add.addEventListener('click', () => openPatternEditor(null));
       list.append(add);
     }
+  }
+
+  function openPatternManager() {
+    if (!storyId) { toast('작품 정보를 찾지 못해 패턴을 연결할 수 없습니다. 작품의 채팅방에서 다시 시도해주세요.'); return; }
+    closeThemePopover();
+    pendingDelete = null;
+    renderPatternButtons();
+    $('pattern-manager').hidden = false;
+    $('pattern-manager-close').focus();
+  }
+
+  function closePatternManager() {
+    if (!$('pattern-manager') || $('pattern-manager').hidden) return;
+    closePatternEditor();
+    closeLinkLists();
+    $('pattern-manager').hidden = true;
   }
 
   // 패턴에 연결된 작품 수. 누르면 작품명 목록을 펼친다.
@@ -5157,7 +5677,12 @@
     pendingDelete = null;
     if (editingPatternId === id) closePatternEditor();
     draft.patterns = draft.patterns.filter(pattern => pattern.id !== id);
-    for (const [story, link] of Object.entries(draft.patternLinks)) if (link.patternId === id) delete draft.patternLinks[story];
+    for (const [story, link] of Object.entries(draft.themeLinks)) {
+      link.dialogues = link.dialogues.filter(item => item.patternId !== id);
+      if (link.slider === 'none' && !link.dialogues.length) delete draft.themeLinks[story];
+    }
+    $('sample-input').value = storySample();
+    renderThemeButtons();
     updatePreview();
   }
 
@@ -5200,8 +5725,9 @@
       return;
     } else draft.patterns.push({ id: newId(), template });
     closePatternEditor();
-    if (editing && linkedPattern(draft) === editing) $('sample-input').value = patternSample(editing);
+    if (editing && storyDialogues(draft).some(({ pattern }) => pattern === editing)) $('sample-input').value = storySample();
     renderPatternButtons();
+    renderThemeButtons();
     updatePreview();
   }
 
@@ -5220,23 +5746,112 @@
     return pattern.template.replace(/\{(name|translatedName|speech|pronunciation|translation)\}/g, (_, field) => fields[field]);
   }
 
-  // 현재 작품에 패턴을 연결한다. 이미 연결된 패턴을 다시 누르면 연결을 해제한다.
-  function selectPattern(id) {
-    if (!storyId) { toast('작품 정보를 찾지 못해 패턴을 연결할 수 없습니다. 작품의 채팅방에서 다시 시도해주세요.'); return; }
-    pendingDelete = null;
-    const link = draft.patternLinks[storyId];
-    if (link?.patternId === id) delete draft.patternLinks[storyId];
-    else {
-      draft.patternLinks[storyId] = { name: storyNames.get(storyId) || link?.name || storyId, patternId: id };
-      $('sample-input').value = patternSample(linkedPattern(draft));
-    }
-    renderPatternButtons();
+  // 현재 작품의 패턴 예시를 이어 붙인다. 패턴이 없으면 첫 기본 패턴 예시를 쓴다.
+  function storySample() {
+    const samples = storyDialogues(draft).map(({ pattern }) => patternSample(pattern));
+    return samples.length ? samples.join('\n\n') : presets[0].sample;
+  }
+
+  // 현재 작품의 테마 연결을 바꾼다. 슬라이더가 미설정이고 패턴이 없으면 연결을 지운다.
+  function editStory(change) {
+    if (!storyId) { toast('작품 정보를 찾지 못해 테마를 연결할 수 없습니다. 작품의 채팅방에서 다시 시도해주세요.'); return; }
+    const link = draft.themeLinks[storyId] ||= { name: storyId, slider: 'none', dialogues: [] };
+    link.name = storyNames.get(storyId) || link.name;
+    change(link);
+    if (link.slider === 'none' && !link.dialogues.length) delete draft.themeLinks[storyId];
+    renderThemeButtons();
     updatePreview();
   }
 
-  // 현재 대사 테마를 선택 표시한다.
+  // 새로 연결한 패턴은 슬라이더 테마로 시작한다. 슬라이더가 미설정이면 심플 테마로 시작한다.
+  function usePattern(id) {
+    editStory(link => {
+      if (link.dialogues.length < MAX_STORY_DIALOGUES) link.dialogues.push({ patternId: id, theme: link.slider === 'none' ? 'simple' : link.slider });
+    });
+    $('sample-input').value = storySample();
+    updatePreview();
+    closePatternManager();
+  }
+
+  // 테마를 누르면 적용할 곳(슬라이더바, 패턴 1~3)을 고른다. 미설정은 슬라이더바에만 쓴다.
+  function openThemePopover(button) {
+    const popover = $('theme-popover'), theme = button.dataset.theme;
+    if (!storyId) { toast('작품 정보를 찾지 못해 테마를 연결할 수 없습니다. 작품의 채팅방에서 다시 시도해주세요.'); return; }
+    if (!popover.hidden && popover.dataset.theme === theme) { closeThemePopover(); return; }
+    const target = (label, checked, apply) => {
+      const item = make('button', 'theme-popover-item', label);
+      item.type = 'button';
+      item.setAttribute('role', 'menuitemradio');
+      item.setAttribute('aria-checked', String(checked));
+      item.addEventListener('click', () => {
+        closeThemePopover();
+        editStory(apply);
+      });
+      return item;
+    };
+    const dialogues = theme === 'none' ? [] : draft.themeLinks[storyId]?.dialogues || [];
+    popover.dataset.theme = theme;
+    popover.replaceChildren(target('슬라이더바', sliderTheme(draft) === theme, link => { link.slider = theme; }),
+      ...dialogues.map((item, index) => target('패턴 ' + (index + 1), item.theme === theme, link => { link.dialogues[index].theme = theme; })));
+    popover.hidden = false;
+    popover.style.top = button.offsetTop + button.offsetHeight + 3 + 'px';
+    popover.style.left = Math.max(0, Math.min(button.offsetLeft, popover.offsetParent.clientWidth - popover.offsetWidth)) + 'px';
+    popover.querySelector('button').focus();
+  }
+
+  function closeThemePopover() {
+    if ($('theme-popover')) $('theme-popover').hidden = true;
+  }
+
+  // 패턴을 짧게 부른다. 직접 작성한 형식은 코드 블록 울타리를 뺀 첫 줄을 쓴다.
+  function patternLabel(pattern) {
+    return pattern.name || (codeTemplate(pattern.template) ?? pattern.template).split('\n')[0];
+  }
+
+  // 테마마다 현재 작품에서 쓰는 곳을 표시하고, 아래에 슬라이더바·패턴의 현재 선택을 가로로 놓는다.
   function renderThemeButtons() {
-    ui.querySelectorAll('.theme-choice').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.theme === draft.theme)));
+    const slider = sliderTheme(draft), dialogues = draft.themeLinks[storyId]?.dialogues || [];
+    ui.querySelectorAll('.theme-choice').forEach(button => {
+      const uses = [...button.dataset.theme === slider ? ['바'] : [], ...dialogues.flatMap((item, index) => item.theme === button.dataset.theme ? [String(index + 1)] : [])];
+      button.setAttribute('aria-pressed', String(uses.length > 0));
+      button.querySelector('.theme-uses').textContent = uses.join(' ');
+    });
+    const chip = (tag, label, theme, detail) => {
+      const item = make(tag, 'theme-target');
+      const [, name, symbol] = themes.find(([id]) => id === theme);
+      const text = make('span', 'theme-target-text');
+      text.append(make('span', 'theme-target-label', label), make('span', 'theme-target-name', name));
+      if (detail) text.append(make('code', '', detail));
+      item.append(make('span', 'theme-art ' + theme, symbol), text);
+      return item;
+    };
+    const targets = [chip('div', '슬라이더바', slider)];
+    dialogues.forEach((dialogue, index) => {
+      const pattern = findPattern(draft, dialogue.patternId), item = make('div', 'theme-target-item');
+      const open = chip('button', '패턴 ' + (index + 1), dialogue.theme, patternLabel(pattern));
+      open.type = 'button';
+      open.title = (pattern.hint || pattern.template) + '\n\n누르면 대사 패턴 관리';
+      open.addEventListener('click', openPatternManager);
+      const unlink = make('button', 'bookmark-icon theme-target-remove', '×');
+      unlink.type = 'button';
+      unlink.setAttribute('aria-label', '패턴 ' + (index + 1) + ' 연결 해제');
+      unlink.addEventListener('click', () => {
+        editStory(link => { link.dialogues.splice(index, 1); });
+        $('sample-input').value = storySample();
+        updatePreview();
+      });
+      item.append(open, unlink);
+      targets.push(item);
+    });
+    if (dialogues.length < MAX_STORY_DIALOGUES) {
+      const add = make('button', 'theme-target-add', '+ 패턴');
+      add.type = 'button';
+      add.setAttribute('aria-label', '대사 패턴 추가');
+      add.addEventListener('click', openPatternManager);
+      targets.push(add);
+    }
+    targets.push(make('span', 'theme-target-count', '(' + dialogues.length + '/' + MAX_STORY_DIALOGUES + ')'));
+    $('theme-targets').replaceChildren(...targets);
   }
 
   // 등록한 폰트를 미리보기 글자와 이름으로 표시한다. 선택한 폰트를 다시 누르면 기본 폰트로 돌아간다.
@@ -5322,8 +5937,9 @@
     renderFonts();
   }
 
-  // 감지된 대사를 전용 Shadow DOM 테마로 그린다.
-  function makeDialogue(fields, config, images, mode = sceneMode()) {
+  // 감지된 대사를 전용 Shadow DOM 테마로 그린다. item = matchDialogues의 대사 또는 안내 줄.
+  function makeDialogue(item, config, images, mode = sceneMode()) {
+    const { fields, theme } = item;
     const host = make('cc-focus-dialogue');
     host.dataset.ccFocusOwned = '';
     host.style.display = 'block';
@@ -5332,8 +5948,26 @@
     const wrapper = make('div');
     wrapper.dataset.sceneMode = mode;
     const bubble = make('article', 'dialogue');
-    bubble.dataset.theme = config.theme;
+    bubble.dataset.theme = theme;
     bubble.style.setProperty('--dialogue-font-scale', String(config.fontSize / 100));
+    if (item.run) bubble.dataset.run = item.run;
+    if (item.group) {
+      bubble.dataset.group = item.group;
+      bubble.classList.toggle('is-continued', item.group !== 'first');
+    }
+    const applyFont = target => themeFonts.get(fontSource(config))?.family.then(family => {
+      if (!family || !host.isConnected || suspended) return;
+      target.style.fontFamily = family;
+      target.querySelectorAll('*').forEach(element => { element.style.fontFamily = family; });
+    });
+    wrapper.append(bubble);
+    shadow.append(wrapper);
+    if (item.note !== undefined) {
+      bubble.classList.add('is-note');
+      bubble.append(make('p', 'dialogue-note', item.note));
+      applyFont(bubble);
+      return host;
+    }
     const speakerName = fields.name || fields.translatedName;
     const blob = images.get(normalizeName(fields.name)) || images.get(normalizeName(fields.translatedName));
     if (blob) {
@@ -5342,8 +5976,9 @@
       image.alt = '';
       bubble.append(image);
       bubble.classList.add('has-portrait');
-    } else if (config.theme === 'initial' && speakerName) {
-      const [initial] = speakerName;
+    } else if (['initial', 'imessage', 'kakao', 'discord'].includes(theme) && speakerName) {
+      // [길드] 같은 앞머리 꼬리표를 건너뛰고 첫 글자·숫자를 쓴다.
+      const initial = speakerName.replace(/^(\s*[[(【<][^\])】>]*[\])】>])+/u, '').match(/[\p{L}\p{N}]/u)?.[0] || [...speakerName][0];
       const badge = make('span', 'speaker-portrait speaker-initial', initial);
       badge.setAttribute('aria-hidden', 'true');
       bubble.append(badge);
@@ -5354,8 +5989,11 @@
       if (fields.name && fields.translatedName) name.append(make('small', '', fields.translatedName));
       body.append(name);
     }
-    body.append(make('p', 'dialogue-speech', fields.speech));
-    if (fields.pronunciation) body.append(make('p', 'dialogue-pronunciation', fields.pronunciation));
+    // 메신저 계열은 대사·발음·번역을 말풍선 하나에 담는다.
+    const box = MESSENGER_THEMES.includes(theme) ? make('div', 'dialogue-bubble') : body;
+    if (box !== body) body.append(box);
+    box.append(make('p', 'dialogue-speech', fields.speech));
+    if (fields.pronunciation) box.append(make('p', 'dialogue-pronunciation', fields.pronunciation));
     else if (config.autoPronunciation && ({
       auto: /[\u3040-\u30ff\uff66-\uff9d\p{Script=Han}\p{Script=Latin}\p{Script=Cyrillic}]/u,
       ja: /[\u3040-\u30ff\uff66-\uff9d\p{Script=Han}]/u,
@@ -5364,7 +6002,7 @@
       bg: /\p{Script=Cyrillic}/u
     }[config.pronunciationLanguage] || /\p{Script=Latin}/u).test(fields.speech)) {
       const pronunciation = make('p', 'dialogue-pronunciation', '발음 생성 중…');
-      body.append(pronunciation);
+      box.append(pronunciation);
       getPronunciation(fields.speech, config.pronunciationLanguage, config.englishPronunciation).then(value => {
         if (!host.isConnected || suspended) return;
         // 자동 감지에서 영어를 제외해 발음할 구간이 없으면 발음 줄을 두지 않는다.
@@ -5373,20 +6011,27 @@
         pronunciation.title = value ? '' : pronunciationError || pronunciationStatus[({ ja: 'jmdict', zh: 'pinyin', yue: 'jyutping', en: 'english', de: 'hangulize', ro: 'hangulize', bg: 'hangulize' })[config.pronunciationLanguage]] || '';
       });
     }
-    if (fields.translation) body.append(make('p', 'dialogue-translation', fields.translation));
-    if (config.theme === 'brackets') {
+    if (fields.translation) box.append(make('p', 'dialogue-translation', fields.translation));
+    if (theme === 'brackets') {
       body.querySelector('.dialogue-name small')?.before(' ');
       for (const field of Array.from(body.children).slice(1)) field.before(' ');
     }
-    themeFonts.get(fontSource(config))?.family.then(family => {
-      if (!family || !host.isConnected || suspended) return;
-      body.style.fontFamily = family;
-      body.querySelectorAll('*').forEach(element => { element.style.fontFamily = family; });
-    });
+    applyFont(body);
     bubble.append(body);
-    wrapper.append(bubble);
-    shadow.append(wrapper);
     return host;
+  }
+
+  // 원문 text의 [from, to) 구간을 그린다. 대사·안내 줄은 테마로, 테마가 없는 안내 줄과 나머지는 원문 형태로 둔다.
+  function appendItems(parent, text, from, to, items, config, images, mode) {
+    let position = from;
+    for (const item of items) {
+      if (item.start < from || item.end > to) continue;
+      appendMarkdown(parent, text.slice(position, item.start));
+      if (item.note !== undefined && !MESSENGER_THEMES.includes(item.theme)) appendMarkdown(parent, item.note);
+      else parent.append(makeDialogue(item, config, images, mode));
+      position = item.end;
+    }
+    appendMarkdown(parent, text.slice(position, to));
   }
 
   // 미리보기에 필요한 기본 인라인 마크다운을 그린다.
@@ -5446,15 +6091,23 @@
     if (!draft || !ui || !$('sample-input')) return;
     syncThemeFonts();
     const revision = ++previewRevision, config = page.structuredClone(draft);
-    const raw = $('sample-input').value, pattern = linkedPattern(config), result = await findMatches(raw, pattern);
-    if (revision !== previewRevision || !draft) return;
-    const output = $('dialogue-preview');
-    output.replaceChildren();
-    if (config.theme === 'none' || !result.matches.length || result.error) appendMarkdown(output, raw);
-    else output.append(makeDialogue(result.matches[0].fields, config, draftPortraits, uiShell.dataset.sceneMode));
-    $('sample-match').textContent = result.error ? '정규식 확인 필요' : config.theme === 'none' ? '원문 표시' : !pattern ? '패턴 미설정 · 원문 표시'
-      : result.matches.length ? '패턴 인식됨' : '인식 안 됨 · 원문 표시';
-    $('sample-match').title = result.error || '';
+    const raw = $('sample-input').value, dialogues = storyDialogues(config), output = make('div');
+    let error = '', count = 0;
+    // 코드 블록은 블록 안의 줄을, 나머지는 일반 형식으로 인식한다.
+    for (const part of raw.split(/(\x60\x60\x60[^\n]*\n[\s\S]*?\n\x60\x60\x60)/)) {
+      const code = part.startsWith('\x60\x60\x60');
+      const text = code ? part.replace(/^[^\n]*\n/, '').replace(/\n\x60\x60\x60$/, '') : part;
+      const result = await matchDialogues(text, dialogues, code);
+      if (revision !== previewRevision || !draft) return;
+      error ||= result.error || '';
+      count += result.items.filter(item => item.note === undefined).length;
+      if (result.items.length) appendItems(output, text, 0, text.length, result.items, config, draftPortraits, uiShell.dataset.sceneMode);
+      else appendMarkdown(output, part);
+    }
+    $('dialogue-preview').replaceChildren(output);
+    $('sample-match').textContent = error ? '정규식 확인 필요' : !dialogues.length ? '패턴 미설정 · 원문 표시'
+      : count ? '패턴 인식됨' : '인식 안 됨 · 원문 표시';
+    $('sample-match').title = error;
   }
 
   let uploadName = '';
@@ -5568,7 +6221,7 @@
 
   // 변경된 본문만 모으고, 같은 프레임의 중복 변경은 한 번만 처리한다.
   function queueMessage(root) {
-    if (!immersive || settings.theme === 'none') return;
+    if (!immersive || !storyDialogues(settings).length) return;
     changedMessages.add(root);
     if (!messageFrame) messageFrame = page.requestAnimationFrame(() => {
       messageFrame = 0;
@@ -5650,7 +6303,7 @@
     return text;
   }
 
-  // 텍스트가 아닌 요소를 경계로 대사를 읽을 구간을 모은다.
+  // 텍스트가 아닌 요소를 경계로 대사를 읽을 구간을 모은다. 코드 블록은 code 표시를 단 한 구간으로 따로 읽는다.
   function paragraphRuns(root) {
     const runs = [];
     let run = [];
@@ -5697,6 +6350,12 @@
         }
         continue;
       }
+      if (node.tagName === 'PRE') {
+        flush();
+        const text = (node.querySelector('code') || node).textContent.replace(/\n$/, '');
+        if (text.trim()) runs.push([{ node, nodes: [node], text, code: true }]);
+        continue;
+      }
       if (node.tagName !== 'P') {
         flush();
         continue;
@@ -5738,7 +6397,8 @@
 
   // 대사 패턴에 맞는 텍스트 구간을 테마로 표시한다.
   async function emphasizeRoot(root) {
-    if (!immersive || settings.theme === 'none' || !root.isConnected) return;
+    const dialogues = storyDialogues(settings);
+    if (!immersive || !dialogues.length || !root.isConnected) return;
     let runs = paragraphRuns(root);
     const signature = highlightRevision + ':' + runs.map(run => run.map(block => block.text).join('\n')).join('\uFFFF');
     const previous = highlighted.get(root);
@@ -5761,7 +6421,7 @@
         return chunk;
       });
       const text = run.map(block => block.text).join('\n');
-      const result = await findMatches(text, linkedPattern(settings));
+      const result = await matchDialogues(text, dialogues, !!run[0].code);
       if (highlighted.get(root) !== record || !immersive || !root.isConnected) return;
       if (result.error) {
         if (!suspended && Date.now() - lastThemeErrorAt >= 4000) {
@@ -5771,7 +6431,7 @@
         continue;
       }
       const groups = [];
-      for (const match of result.matches) {
+      for (const match of result.items) {
         const first = chunks.findIndex(chunk => chunk.end > match.start);
         let last = chunks.findLastIndex(chunk => chunk.start < match.end);
         if (first < 0 || last < first) continue;
@@ -5788,13 +6448,7 @@
           if (!anchor.isConnected) continue;
           const overlay = make('div');
           overlay.dataset.ccFocusOwned = '';
-          let position = chunks[group.first].start;
-          for (const match of group.matches) {
-            appendMarkdown(overlay, text.slice(position, match.start));
-            overlay.append(makeDialogue(match.fields, settings, portraits));
-            position = match.end;
-          }
-          appendMarkdown(overlay, text.slice(position, chunks[group.last].end));
+          appendItems(overlay, text, chunks[group.first].start, chunks[group.last].end, group.matches, settings, portraits);
           anchor.before(overlay);
           for (let i = group.first; i <= group.last; i += 1) {
             for (const node of chunks[i].nodes) {
@@ -6168,7 +6822,7 @@
 
   // 북마크 변경·테마 변경·턴 수 변경 때만 표시를 다시 만든다. 드래그 값에는 관여하지 않는다.
   function renderBookmarkMarkers(maximum) {
-    const key = [chatId, bookmarkDisplayRevision, maximum, indexComplete, settings.theme].join(':');
+    const key = [chatId, bookmarkDisplayRevision, maximum, indexComplete, sliderTheme(settings)].join(':');
     if (key === bookmarkMarkerKey) return;
     bookmarkMarkerKey = key;
     closeBookmarkPopover();
@@ -6404,11 +7058,12 @@
   // 현재 턴과 전체 턴을 슬라이더에 반영한다.
   function updateChronicle(status = '') {
     if (!chronicleUI) return;
-    if (chronicleHost.dataset.theme !== settings.theme) {
-      chronicleHost.dataset.theme = settings.theme;
-      const themed = !['none', 'ashen', 'grave'].includes(settings.theme);
+    const theme = sliderTheme(settings);
+    if (chronicleHost.dataset.theme !== theme) {
+      chronicleHost.dataset.theme = theme;
+      const themed = !['none', 'ashen', 'grave'].includes(theme);
       chronicleHost.toggleAttribute('data-slider-themed', themed);
-      chronicleUI.querySelector('.chronicle-cap svg').innerHTML = chronicleEmblems[settings.theme] || chronicleEmblems.none;
+      chronicleUI.querySelector('.chronicle-cap svg').innerHTML = chronicleEmblems[theme] || chronicleEmblems.none;
     }
     const slider = chronicleUI.getElementById('turn-range');
     const maximum = Math.max(0, turns.length - 1), current = Math.min(maximum, pendingTurn ?? maximum);
@@ -6512,6 +7167,13 @@
         closeFontEditor();
         return;
       }
+      if ($('pattern-manager') && !$('pattern-manager').hidden || $('theme-popover') && !$('theme-popover').hidden) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!$('theme-popover').hidden) closeThemePopover();
+        else closePatternManager();
+        return;
+      }
     }
     if (draft) {
       if (event.code === 'Escape') {
@@ -6547,6 +7209,7 @@
     if (bookmarkPopoverKey && !path.includes(bookmarkPopover) && !path.includes(bookmarkAnchor) && !bookmarkTarget) closeBookmarkPopover();
     if ($('bookmark-browser') && !$('bookmark-browser').hidden && !path.includes($('bookmark-browser')) && !path.includes($('bookmark-rooms'))) $('bookmark-browser').hidden = true;
     closeLinkLists(path);
+    if ($('theme-popover') && !$('theme-popover').hidden && !path.some(node => node.matches?.('#theme-popover,.theme-choice'))) closeThemePopover();
     if (event.target.closest?.('button[aria-label="메시지 검색"]')) crackNavigation.showSearch();
   }, true);
   doc.addEventListener('pointerup', () => { sliderDragging = false; }, true);
